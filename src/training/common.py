@@ -2,6 +2,9 @@
 
 import json
 import random
+import subprocess
+import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import numpy as np
@@ -34,7 +37,23 @@ def save_run_info(run_dir: Path, model: str, config: dict,
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "run.json"
 
+    packages = {}
+    for name in ("numpy", "pillow", "pyyaml", "torch", "torchvision",
+                 "transformers", "rfdetr"):
+        try:
+            packages[name] = version(name)
+        except PackageNotFoundError:
+            continue
+
+    git = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        capture_output=True, text=True, check=False,
+    )
+
     info = {
+        "python": sys.version,
+        "packages": packages,
+        "git_commit": git.stdout.strip() if git.returncode == 0 else None,
         "model": model,
         "config": config,
         "manifest": manifest,
