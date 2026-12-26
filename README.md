@@ -57,7 +57,7 @@ uv run --no-sync python -m experiments.experiment_01_baselines.run --model rtdet
 uv run --no-sync python -m experiments.experiment_01_baselines.run --model rfdetr_small
 ~~~
 
-Options: --prepare-only exports data without a GPU; --smoke-only performs one RT-DETRv2 optimizer step without writing run checkpoints; --epochs 1 is the RF-DETR native smoke run. --batch-size 1 reduces GPU memory demand. --skip-eval skips final shared evaluation.
+Options: --prepare-only exports data without a GPU; --smoke-only performs one RT-DETRv2 optimizer step without writing run checkpoints; --epochs 1 is the RF-DETR native smoke run. --batch-size 1 reduces GPU memory demand. --skip-eval skips final shared evaluation. RT-DETRv2 prints batch/average losses and CUDA memory every 30 batches; use --log-every 10 for more detail. Each epoch summary is printed before checkpoint writes.
 
 Resume an interrupted run **with the same configuration**:
 
@@ -67,6 +67,8 @@ uv run --no-sync python -m experiments.experiment_01_baselines.run --model rfdet
 ~~~
 
 RT-DETRv2 writes last.pt, history.csv, and best/; RF-DETR writes last.ckpt and checkpoint_best_total.pth, along with its own training logs. Runs and all generated datasets are Git-ignored. The runner refuses CPU training and reusing a nonempty run directory without --resume.
+
+If torch.save fails, check disk space and inodes with `df -h .` and `df -i .`. An incomplete first epoch has no valid last.pt: use a fresh --run-root once the storage issue is fixed; do not resume from a partial .tmp file.
 
 ## Evaluation
 
