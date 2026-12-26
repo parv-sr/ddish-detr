@@ -1,0 +1,70 @@
+"""Peking University COCO-pretrained RT-DETRv2-R18 (small)."""
+
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+
+from src.data.records import SIGNAL_NAMES
+
+
+MODEL_ID = "PekingU/rtdetr_v2_r18vd"
+
+
+def load_pretrained():
+    from transformers import RTDetrV2ForObjectDetection, RTDetrV2ImageProcessor
+
+    processor = RTDetrV2ImageProcessor.from_pretrained(MODEL_ID)
+    model = RTDetrV2ForObjectDetection.from_pretrained(
+        MODEL_ID,
+        num_labels=3,
+        id2label={i: name for i, name in enumerate(SIGNAL_NAMES)},
+        label2id={name: i for i, name in enumerate(SIGNAL_NAMES)},
+        ignore_mismatched_sizes=True,
+    )
+
+    if model.config.num_labels != 3:
+        raise RuntimeError("RT-DETRv2 classification head did not adapt to three classes")
+
+    return processor, model
+
+
+def load_finetuned(weights: str | Path):
+    from transformers import RTDetrV2ForObjectDetection, RTDetrV2ImageProcessor
+
+    path = Path(weights).resolve()
+    if not (path / "config.json").is_file():
+        raise FileNotFoundError(path / "config.json")
+
+    processor = RTDetrV2ImageProcessor.from_pretrained(str(path))
+    model = RTDetrV2ForObjectDetection.from_pretrained(str(path))
+
+    if model.config.num_labels != 3:
+        raise ValueError("Expected a three-class RT-DETRv2 checkpoint")
+
+    return processor, model
+
+
+@torch.inference_mode()
+def predict(model, processor, path: str | Path, device: torch.device,
+            conf: float = 0.001) -> tuple:
+    with Image.open(path) as file:
+        image = file.convert("RGB")
+
+    inputs = processor(images=image, return_tensors="pt")
+    inputs = {name: value.to(device) for name, value in inputs.items()}
+
+    model.eval()
+    outputs = model(**inputs)
+    result = processor.post_process_object_detection(
+        outputs,
+        threshold=conf,
+        target_sizes=torch.tensor([[image.height, image.width]], device=device),
+    )[0]
+
+    boxes = result["boxes"].detach().cpu().numpy().astype(np.float32)
+    scores = result["scores"].detach().cpu().numpy().astype(np.float32)
+    classes = result["labels"].detach().cpu().numpy().astype(np.int64)
+
+    return boxes.reshape(-1, 4), scores.reshape(-1), classes.reshape(-1)
