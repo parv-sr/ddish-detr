@@ -21,5 +21,10 @@ def test_runner_rejects_conflicting_actions_before_gpu_setup():
     with pytest.raises(ValueError, match="smoke"):
         main(["--model", "rfdetr_small", "--smoke-only"])
 
-    args = parse_args(["--model", "rtdetrv2_s", "--batch-size", "1"])
+    args = parse_args(["--model", "rtdetrv2_s", "--batch-size", "1",
+                       "--log-every", "10"])
     assert args.batch_size == 1
+    assert args.log_every == 10
+
+    with pytest.raises(ValueError, match="log-every"):
+        main(["--model", "rtdetrv2_s", "--log-every", "0"])
