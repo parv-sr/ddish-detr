@@ -164,6 +164,7 @@ def train(data_dir: Path, run_dir: Path, config: dict,
 
     for epoch in range(start_epoch, int(config["epochs"]) + 1):
         started = time.perf_counter()
+        torch.cuda.reset_peak_memory_stats(device)
         train_loss = _epoch(model, train_loader, optimizer, scaler, device, log_every)
 
         with torch.no_grad():
