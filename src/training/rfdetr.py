@@ -22,7 +22,7 @@ def train(data_dir: Path, run_dir: Path, config: dict, resume: bool = False) -> 
         "early_stopping": True,
         "early_stopping_patience": int(config["patience"]),
         "early_stopping_min_delta": float(config["min_delta"]),
-        "skip_best_epochs": 1,
+        "skip_best_epochs": 1 if int(config["epochs"]) > 1 else 0,
         "eval_max_dets": 300,
         "tensorboard": False,
         "wandb": False,
