@@ -19,6 +19,7 @@ rfdetr = [
 rtdetr = [
     "transformers>=4.57,<6",
     "safetensors>=0.4.5",
+    "scipy>=1.11,<2",
 ]
 
 [dependency-groups]
