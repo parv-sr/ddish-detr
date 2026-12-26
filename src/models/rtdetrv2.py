@@ -18,7 +18,6 @@ def load_pretrained():
     processor = RTDetrImageProcessor.from_pretrained(MODEL_ID)
     model = RTDetrV2ForObjectDetection.from_pretrained(
         MODEL_ID,
-        num_labels=3,
         id2label={i: name for i, name in enumerate(SIGNAL_NAMES)},
         label2id={name: i for i, name in enumerate(SIGNAL_NAMES)},
         ignore_mismatched_sizes=True,
