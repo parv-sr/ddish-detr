@@ -13,9 +13,9 @@ MODEL_ID = "PekingU/rtdetr_v2_r18vd"
 
 
 def load_pretrained():
-    from transformers import RTDetrV2ForObjectDetection, RTDetrV2ImageProcessor
+    from transformers import RTDetrV2ForObjectDetection, RTDetrImageProcessor
 
-    processor = RTDetrV2ImageProcessor.from_pretrained(MODEL_ID)
+    processor = RTDetrImageProcessor.from_pretrained(MODEL_ID)
     model = RTDetrV2ForObjectDetection.from_pretrained(
         MODEL_ID,
         num_labels=3,
@@ -31,13 +31,13 @@ def load_pretrained():
 
 
 def load_finetuned(weights: str | Path):
-    from transformers import RTDetrV2ForObjectDetection, RTDetrV2ImageProcessor
+    from transformers import RTDetrV2ForObjectDetection, RTDetrImageProcessor
 
     path = Path(weights).resolve()
     if not (path / "config.json").is_file():
         raise FileNotFoundError(path / "config.json")
 
-    processor = RTDetrV2ImageProcessor.from_pretrained(str(path))
+    processor = RTDetrImageProcessor.from_pretrained(str(path))
     model = RTDetrV2ForObjectDetection.from_pretrained(str(path))
 
     if model.config.num_labels != 3:
