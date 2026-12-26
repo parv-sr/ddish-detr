@@ -23,6 +23,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--workers", type=int, default=None)
     parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--log-every", type=int, default=30,
+                        help="Report RT-DETRv2 losses and CUDA memory every N batches")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--smoke-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -52,6 +54,8 @@ def main(argv: list[str] | None = None) -> None:
         raise ValueError("epochs, batch size and learning rate must be positive")
     if config["workers"] < 0:
         raise ValueError("workers cannot be negative")
+    if args.log_every < 1:
+        raise ValueError("--log-every must be >= 1")
 
     if not args.prepare_only:
         from src.training.common import check_cuda, set_seed
@@ -71,7 +75,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.smoke_only:
         from src.training.rtdetrv2 import train
 
-        train(args.data_dir, args.run_root / args.model, config, smoke_only=True)
+        train(args.data_dir, args.run_root / args.model, config,
+              smoke_only=True, log_every=args.log_every)
         return
 
     from src.training.common import save_run_info
@@ -84,7 +89,11 @@ def main(argv: list[str] | None = None) -> None:
     else:
         from src.training.rtdetrv2 import train
 
-    weights = train(args.data_dir, run_dir, config, resume=args.resume)
+    if args.model == "rtdetrv2_s":
+        weights = train(args.data_dir, run_dir, config, resume=args.resume,
+                        log_every=args.log_every)
+    else:
+        weights = train(args.data_dir, run_dir, config, resume=args.resume)
     print("Best checkpoint:", weights)
 
     if not args.skip_eval:
