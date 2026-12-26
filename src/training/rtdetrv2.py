@@ -1,6 +1,7 @@
 """Fine-tune COCO-pretrained RT-DETRv2 with Hugging Face's detection loss."""
 
 import csv
+import shutil
 import time
 from pathlib import Path
 
@@ -54,13 +55,22 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 30) -> flo
                 scaler.step(optimizer)
                 scaler.update()
 
-        total += loss.detach().float().item() * pixels.shape[0]
+        batch_loss = loss.detach().float().item()
+        total += batch_loss * pixels.shape[0]
         images_seen += pixels.shape[0]
 
         if batch_number == 1 or batch_number % log_every == 0 or batch_number == len(loader):
             stage = "train" if training else "valid"
-            print(f"  {stage} {batch_number}/{len(loader)} | "
-                  f"{time.perf_counter() - started:.1f}s", flush=True)
+            seconds = time.perf_counter() - started
+            allocated = torch.cuda.memory_allocated(device) / 2**30
+            reserved = torch.cuda.memory_reserved(device) / 2**30
+
+            print(
+                f"  {stage} {batch_number:3d}/{len(loader)} | "
+                f"batch loss {batch_loss:.4f} | avg loss {total / images_seen:.4f} | "
+                f"{seconds:.1f}s | CUDA {allocated:.2f}/{reserved:.2f} GiB (alloc/reserved)",
+                flush=True,
+            )
 
     return total / images_seen
 
@@ -68,20 +78,41 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 30) -> flo
 def _save_last(path: Path, model, optimizer, scheduler, scaler, epoch: int,
                best_val: float, bad_epochs: int) -> None:
     tmp = path.with_suffix(".tmp")
-    torch.save({
-        "model": model.state_dict(),
-        "optimizer": optimizer.state_dict(),
-        "scheduler": scheduler.state_dict(),
-        "scaler": scaler.state_dict(),
-        "epoch": epoch,
-        "best_val": best_val,
-        "bad_epochs": bad_epochs,
-    }, tmp)
-    tmp.replace(path)
+    free_gib = shutil.disk_usage(path.parent).free / 2**30
+    print(f"  Saving resumable checkpoint: {path} | disk free {free_gib:.2f} GiB",
+          flush=True)
+
+    try:
+        torch.save({
+            "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(),
+            "scheduler": scheduler.state_dict(),
+            "scaler": scaler.state_dict(),
+            "epoch": epoch,
+            "best_val": best_val,
+            "bad_epochs": bad_epochs,
+        }, tmp)
+        tmp.replace(path)
+    except (OSError, RuntimeError) as error:
+        free_gib = shutil.disk_usage(path.parent).free / 2**30
+        if tmp.exists():
+            tmp.unlink()
+
+        raise RuntimeError(
+            f"Cannot save {path}: {error}. Free disk space: {free_gib:.2f} GiB. "
+            "Check 'df -h .', 'df -i .', filesystem quota, and write permissions."
+        ) from error
+
+    size_mib = path.stat().st_size / 2**20
+    print(f"  Saved {path.name}: {size_mib:.1f} MiB", flush=True)
 
 
 def train(data_dir: Path, run_dir: Path, config: dict,
-          resume: bool = False, smoke_only: bool = False) -> Path | None:
+          resume: bool = False, smoke_only: bool = False,
+          log_every: int = 30) -> Path | None:
+    if log_every < 1:
+        raise ValueError("log_every must be positive")
+
     device = torch.device("cuda")
     processor, model = load_pretrained()
     model.to(device)
@@ -133,10 +164,10 @@ def train(data_dir: Path, run_dir: Path, config: dict,
 
     for epoch in range(start_epoch, int(config["epochs"]) + 1):
         started = time.perf_counter()
-        train_loss = _epoch(model, train_loader, optimizer, scaler, device)
+        train_loss = _epoch(model, train_loader, optimizer, scaler, device, log_every)
 
         with torch.no_grad():
-            val_loss = _epoch(model, valid_loader, None, scaler, device)
+            val_loss = _epoch(model, valid_loader, None, scaler, device, log_every)
 
         rate = scheduler.get_last_lr()[0]
         scheduler.step()
@@ -145,10 +176,28 @@ def train(data_dir: Path, run_dir: Path, config: dict,
         if improved:
             best_val = val_loss
             bad_epochs = 0
-            model.save_pretrained(str(best), safe_serialization=True)
-            processor.save_pretrained(str(best))
         else:
             bad_epochs += 1
+
+        elapsed = time.perf_counter() - started
+        peak_gib = torch.cuda.max_memory_allocated(device) / 2**30
+
+        print(
+            f"Epoch {epoch:3d}/{config['epochs']} | train {train_loss:.4f} | "
+            f"val {val_loss:.4f} | best {best_val:.4f} | lr {rate:.2e} | "
+            f"stale {bad_epochs}/{config['patience']} | {elapsed:.1f}s | "
+            f"CUDA peak {peak_gib:.2f} GiB"
+            + (" | NEW BEST" if improved else ""),
+            flush=True,
+        )
+
+        if improved:
+            print("  Saving best model weights...", flush=True)
+            model.save_pretrained(str(best), safe_serialization=True)
+            processor.save_pretrained(str(best))
+
+        _save_last(last, model, optimizer, scheduler, scaler,
+                   epoch, best_val, bad_epochs)
 
         with history.open("a", newline="", encoding="utf-8") as file:
             writer = csv.DictWriter(file, fieldnames=fields)
@@ -160,14 +209,8 @@ def train(data_dir: Path, run_dir: Path, config: dict,
                 "train_total": train_loss,
                 "val_total": val_loss,
                 "lr": rate,
-                "seconds": round(time.perf_counter() - started, 1),
+                "seconds": round(elapsed, 1),
             })
-
-        _save_last(last, model, optimizer, scheduler, scaler,
-                   epoch, best_val, bad_epochs)
-
-        print(f"Epoch {epoch:3d} | train {train_loss:.4f} | val {val_loss:.4f} | "
-              f"best {best_val:.4f} | stale {bad_epochs}", flush=True)
 
         if bad_epochs >= int(config["patience"]):
             print("Validation loss early stopping.")
