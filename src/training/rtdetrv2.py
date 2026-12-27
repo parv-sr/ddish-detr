@@ -9,6 +9,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from src.data.coco import CocoDataset, collate_coco
+from src.data.records import SIGNAL_NAMES
 from src.models.rtdetrv2 import MODEL_ID, load_pretrained
 
 
@@ -114,7 +115,9 @@ def train(data_dir: Path, run_dir: Path, config: dict,
         raise ValueError("log_every must be positive")
 
     device = torch.device("cuda")
-    processor, model = load_pretrained()
+    processor, model = load_pretrained(
+        tuple(config.get("class_names", SIGNAL_NAMES)), config.get("pretrained", MODEL_ID)
+    )
     model.to(device)
 
     optimizer = torch.optim.AdamW(

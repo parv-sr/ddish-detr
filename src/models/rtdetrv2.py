@@ -12,24 +12,25 @@ from src.data.records import SIGNAL_NAMES
 MODEL_ID = "PekingU/rtdetr_v2_r18vd"
 
 
-def load_pretrained():
+def load_pretrained(class_names: tuple[str, ...] = SIGNAL_NAMES,
+                    pretrained: str = MODEL_ID):
     from transformers import RTDetrV2ForObjectDetection, RTDetrImageProcessor
 
-    processor = RTDetrImageProcessor.from_pretrained(MODEL_ID)
+    processor = RTDetrImageProcessor.from_pretrained(pretrained)
     model = RTDetrV2ForObjectDetection.from_pretrained(
-        MODEL_ID,
-        id2label={i: name for i, name in enumerate(SIGNAL_NAMES)},
-        label2id={name: i for i, name in enumerate(SIGNAL_NAMES)},
+        pretrained,
+        id2label={i: name for i, name in enumerate(class_names)},
+        label2id={name: i for i, name in enumerate(class_names)},
         ignore_mismatched_sizes=True,
     )
 
-    if model.config.num_labels != 3:
-        raise RuntimeError("RT-DETRv2 classification head did not adapt to three classes")
+    if model.config.num_labels != len(class_names):
+        raise RuntimeError("RT-DETRv2 classification head did not adapt to requested classes")
 
     return processor, model
 
 
-def load_finetuned(weights: str | Path):
+def load_finetuned(weights: str | Path, class_names: tuple[str, ...] = SIGNAL_NAMES):
     from transformers import RTDetrV2ForObjectDetection, RTDetrImageProcessor
 
     path = Path(weights).resolve()
@@ -39,8 +40,9 @@ def load_finetuned(weights: str | Path):
     processor = RTDetrImageProcessor.from_pretrained(str(path))
     model = RTDetrV2ForObjectDetection.from_pretrained(str(path))
 
-    if model.config.num_labels != 3:
-        raise ValueError("Expected a three-class RT-DETRv2 checkpoint")
+    if (model.config.num_labels != len(class_names)
+            or model.config.id2label != dict(enumerate(class_names))):
+        raise ValueError("RT-DETRv2 checkpoint class mapping does not match the dataset")
 
     return processor, model
 

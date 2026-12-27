@@ -4,11 +4,14 @@ from pathlib import Path
 
 import numpy as np
 
+from src.data.records import SIGNAL_NAMES
+
 
 CHECKPOINT = "rf-detr-small.pth"
 
 
-def load_model(weights: str | Path | None = None):
+def load_model(weights: str | Path | None = None,
+               class_names: tuple[str, ...] = SIGNAL_NAMES):
     from rfdetr import RFDETRSmall
 
     if weights is None:
@@ -18,7 +21,7 @@ def load_model(weights: str | Path | None = None):
     if not path.is_file():
         raise FileNotFoundError(path)
 
-    return RFDETRSmall(pretrain_weights=str(path), num_classes=3)
+    return RFDETRSmall(pretrain_weights=str(path), num_classes=len(class_names))
 
 
 def predict(model, path: str | Path, conf: float = 0.001) -> tuple:
