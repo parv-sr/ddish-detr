@@ -95,10 +95,10 @@ def main(argv=None):
     if not args.skip_eval:
         from src.evaluation.evaluate import evaluate
 
-        # Validation selects the checkpoint; test is never used to tune it.
-        for name in ("valid", "test"):
-            evaluate(args.model, weights, args.raw_root,
-                     run_dir / f"evaluation_{name}", data_dir=data_dir, eval_split=name)
+        # Validation loss/native mAP selects the checkpoint. Only the independent
+        # held-out subject receives a final baseline metrics.json.
+        evaluate(args.model, weights, args.raw_root, run_dir,
+                 data_dir=data_dir, eval_split="test")
     print("Experiment finished:", run_dir, flush=True)
 
 

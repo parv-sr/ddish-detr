@@ -11,7 +11,8 @@ Experiment 01 instructions below remain solely for historical reproducibility.
 
 See [Experiment 02](experiments/experiment_02_large_dataset/README.md) for
 four-class mapping, deterministic subject-held-out splits, server commands,
-and validation-only confidence diagnostics.
+and the minimal baseline artifact layout. Optional confidence diagnostics live in
+[Experiment 03](experiments/experiment_03_diagnostics/README.md), not baseline runs.
 
 ## Models
 

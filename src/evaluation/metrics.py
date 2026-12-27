@@ -170,6 +170,7 @@ class APAccumulator:
                 "recall": recall,
                 "f1": f1,
                 "ap50": aps[0] if n_gt else None,
+                "ap50_95": float(np.mean(aps)) if n_gt else None,
                 "map50_95": float(np.mean(aps)) if n_gt else None,
             })
 

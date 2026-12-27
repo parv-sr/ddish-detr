@@ -7,6 +7,7 @@ import pytest
 from src.data.nuclei import prepare_nuclei
 from src.evaluation import evaluate as module
 from src.evaluation.metrics import APAccumulator
+from src.run_metadata import run_info_path
 from tests.test_nuclei import fixture
 
 
@@ -34,8 +35,9 @@ def test_prepared_evaluation_and_diagnostics(tmp_path, monkeypatch):
     run.mkdir()
     weights = run / "best"
     weights.mkdir()
-    (run / "run.json").write_text(json.dumps({"model": "rtdetrv2_s",
-                                              "manifest": manifest}))
+    info = run_info_path(run)
+    info.parent.mkdir()
+    info.write_text(json.dumps({"model": "rtdetrv2_s", "manifest": manifest}))
     calls = []
 
     def factory(model_name, path, class_names):
@@ -47,13 +49,15 @@ def test_prepared_evaluation_and_diagnostics(tmp_path, monkeypatch):
         return predict
 
     monkeypatch.setattr(module, "_predictions", factory)
-    result = module.evaluate("rtdetrv2_s", weights, raw, run / "test",
-                             data_dir=data, eval_split="test", visualize=2)
+    result = module.evaluate("rtdetrv2_s", weights, raw, run,
+                             data_dir=data, eval_split="test")
     assert result["evaluation_images"] == 9
     assert len(calls) == 9
     row = result["signal_detection"]["classes"][0]
     assert (row["tp"], row["fp"], row["fn"]) == (3, 6, 0)
-    assert len(list((run / "test" / "predictions").glob("*.png"))) == 2
+    assert {p.name for p in run.iterdir()} == {"best", "metrics.json"}
+    assert row["ap50_95"] == row["map50_95"]
+    assert result["signal_detection"]["macro"]["map50_95"] is not None
     with pytest.raises(ValueError, match="validation-only"):
         module.evaluate("rtdetrv2_s", weights, raw, run / "bad",
                         data_dir=data, eval_split="test", diagnostics=True)
@@ -69,6 +73,7 @@ def test_prepared_evaluation_and_diagnostics(tmp_path, monkeypatch):
     for name in ("precision_recall", "precision_confidence", "recall_confidence",
                  "f1_confidence"):
         assert (out / f"{name}.png").is_file()
-    (run / "run.json").write_text(json.dumps({"model": "rtdetrv2_s", "manifest": {}}))
+    assert len(list((out / "predictions").glob("*.png"))) == 1
+    info.write_text(json.dumps({"model": "rtdetrv2_s", "manifest": {}}))
     with pytest.raises(ValueError, match="manifest"):
         module.evaluate("rtdetrv2_s", weights, raw, run / "bad", data_dir=data)

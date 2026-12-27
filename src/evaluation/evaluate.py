@@ -11,6 +11,7 @@ from src.data.exported import read_exported
 from src.data.records import SIGNAL_NAMES, load_records
 from src.data.splits import split_random
 from src.evaluation.metrics import APAccumulator, pairwise_box_iou
+from src.run_metadata import find_run_info
 
 
 def _predictions(model_name: str, weights: Path, class_names=SIGNAL_NAMES):
@@ -64,7 +65,7 @@ def evaluate(model_name: str, weights: str | Path, raw_root: str | Path,
     else:
         manifest, validation = read_exported(data_dir, eval_split)
         # The training manifest binds the checkpoint to an independent split.
-        run_info = weights.parent / "run.json"
+        run_info = find_run_info(weights.parent)
         if manifest.get("dataset"):
             if not run_info.is_file():
                 raise FileNotFoundError(f"Checkpoint provenance requires {run_info}")
@@ -77,10 +78,12 @@ def evaluate(model_name: str, weights: str | Path, raw_root: str | Path,
     metric = APAccumulator(class_names, fixed_conf=fixed_conf)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    from src.evaluation.diagnostics import PredictionDiagnostics
+    extras = None
+    if diagnostics or visualize:
+        from src.evaluation.diagnostics import PredictionDiagnostics
 
-    extras = PredictionDiagnostics(output_dir, validation, class_names,
-                                   fixed_conf, diagnostics, visualize, manifest["seed"])
+        extras = PredictionDiagnostics(output_dir, validation, class_names,
+                                       fixed_conf, diagnostics, visualize, manifest["seed"])
 
     for index, record in enumerate(validation, start=1):
         boxes, scores, classes = run_prediction(record["path"], conf)
@@ -117,7 +120,8 @@ def evaluate(model_name: str, weights: str | Path, raw_root: str | Path,
         ], dtype=np.float64).reshape(-1, 4)
 
         metric.update(scores, classes, gt_classes, pairwise_box_iou(boxes, gt_boxes))
-        extras.add(index, record, boxes, scores, classes, gt_boxes, gt_classes)
+        if extras is not None:
+            extras.add(index, record, boxes, scores, classes, gt_boxes, gt_classes)
 
         if index % 30 == 0:
             print(f"Evaluated {index}/{len(validation)} patches", flush=True)
@@ -146,20 +150,24 @@ def evaluate(model_name: str, weights: str | Path, raw_root: str | Path,
         report["held_out_subject"] = manifest.get("held_out_subject")
         report["classes"] = list(class_names)
         report["source_sha256_by_subject"] = manifest.get("source_sha256_by_subject")
-    extras.finish(metric)
+    if extras is not None:
+        extras.finish(metric)
     (output_dir / "metrics.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
     )
 
-    with (output_dir / "signals.csv").open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(result["classes"][0]))
-        writer.writeheader()
-        writer.writerows(result["classes"])
+    # Historical Experiment 01 retains its CSV; new baseline runs write JSON only.
+    if data_dir is None or diagnostics:
+        with (output_dir / "signals.csv").open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=list(result["classes"][0]))
+            writer.writeheader()
+            writer.writerows(result["classes"])
 
     print(f"\n{'Class':<18} {'P':>8} {'R':>8} {'F1':>8} {'AP50':>8} {'AP50-95':>9}")
     for row in result["classes"]:
-        print(f"{row['class']:<18} {row['precision']:8.3f} {row['recall']:8.3f} "
-              f"{row['f1']:8.3f} {row['ap50']:8.3f} {row['map50_95']:9.3f}")
+        values = [row[key] for key in ("precision", "recall", "f1", "ap50", "map50_95")]
+        formatted = " ".join(f"{v:8.3f}" if v is not None else f"{'N/A':>8}" for v in values)
+        print(f"{row['class']:<18} {formatted}")
     print("Macro:", result["macro"])
 
     return report
@@ -173,10 +181,6 @@ def main() -> None:
                         help="Legacy Experiment 01 source")
     parser.add_argument("--data-dir", type=Path, help="Prepared COCO export containing manifest")
     parser.add_argument("--eval-split", choices=("valid", "test"), default="valid")
-    parser.add_argument("--diagnostics", action="store_true",
-                        help="Validation-only confidence sweep, PR curves and raw predictions")
-    parser.add_argument("--visualize", type=int, default=0,
-                        help="Export N deterministic ground-truth/prediction comparisons")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--conf", type=float, default=0.001)
     parser.add_argument("--fixed-conf", type=float, default=0.25)
@@ -185,8 +189,7 @@ def main() -> None:
 
     evaluate(args.model, args.weights, args.raw_root, args.output_dir,
              args.conf, args.fixed_conf, args.max_det, data_dir=args.data_dir,
-             eval_split=args.eval_split, diagnostics=args.diagnostics,
-             visualize=args.visualize)
+             eval_split=args.eval_split)
 
 
 if __name__ == "__main__":
