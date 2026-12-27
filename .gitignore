@@ -1,5 +1,6 @@
 # Data and experiment artifacts
 data/raw/
+data/YOLO_TRAIN_DATA/
 data/processed/
 data/manifests/
 runs/

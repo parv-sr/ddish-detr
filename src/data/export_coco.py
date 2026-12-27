@@ -42,7 +42,8 @@ def _manifest(raw_root: Path, train: list[dict], valid: list[dict]) -> dict:
     }
 
 
-def _export_split(records: list[dict], directory: Path) -> None:
+def _export_split(records: list[dict], directory: Path,
+                  class_names: tuple[str, ...] = SIGNAL_NAMES) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     images = []
     annotations = []
@@ -79,7 +80,7 @@ def _export_split(records: list[dict], directory: Path) -> None:
         "annotations": annotations,
         "categories": [
             {"id": i, "name": name, "supercategory": "signal"}
-            for i, name in enumerate(SIGNAL_NAMES)
+            for i, name in enumerate(class_names)
         ],
     }
 
