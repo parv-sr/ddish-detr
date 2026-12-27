@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
+from src.evaluation.error_analysis import ErrorAnalysis
+
 
 class PredictionDiagnostics:
     def __init__(self, output_dir, records, class_names, fixed_conf,
@@ -21,11 +23,13 @@ class PredictionDiagnostics:
         if self.samples:
             (self.output_dir / "predictions").mkdir(exist_ok=True)
         self.raw_path = self.output_dir / "predictions.jsonl"
+        self.analysis = ErrorAnalysis(output_dir, class_names, fixed_conf) if enabled else None
         if enabled:
             self.raw_path.write_text("", encoding="utf-8")
 
     def add(self, index, record, boxes, scores, classes, gt_boxes, gt_classes):
         if self.enabled:
+            self.analysis.add(index, record, boxes, scores, classes, gt_boxes, gt_classes)
             row = {
                 "image": record["relative_path"],
                 "width": record["width"], "height": record["height"],
@@ -74,7 +78,8 @@ class PredictionDiagnostics:
     def finish(self, metric):
         if not self.enabled:
             return
-        thresholds = np.unique(np.r_[np.arange(1, 20) / 20, self.fixed_conf])
+        self.analysis.finish(metric)
+        thresholds = np.unique(np.r_[.001, np.arange(1, 100) / 100, self.fixed_conf])
         operating = metric.operating_points(thresholds)
         rows = []
         for point in operating:
