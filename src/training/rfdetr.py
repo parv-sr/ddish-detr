@@ -5,10 +5,14 @@ import shutil
 from pathlib import Path
 
 from src.models.rfdetr import load_model
+from src.training.rfdetr_options import model_options, train_options
 
 
 def train(data_dir: Path, run_dir: Path, config: dict, resume: bool = False) -> Path:
-    model = load_model()
+    options = config.get("performance", {})
+    if options:
+        from src.training.acceleration import configure_cuda
+        configure_cuda(options)
     last = run_dir / "last.ckpt"
 
     # Never expose the held-out subject to the native training/eval loop.
@@ -44,6 +48,12 @@ def train(data_dir: Path, run_dir: Path, config: dict, resume: bool = False) -> 
     if resume and not last.is_file():
         raise FileNotFoundError(f"No resumable RF-DETR checkpoint: {last}")
 
+    model = load_model(**model_options(options))
+    if options:
+        print(f"RF-DETR resolution={model.model_config.resolution} | "
+              f"effective batch={int(config['batch_size']) * options.get('grad_accum_steps', 1)} | "
+              f"performance={options}", flush=True)
+
     kwargs = {
         "dataset_dir": str(native_dir.resolve()),
         "output_dir": str(native_output.resolve()),
@@ -60,6 +70,7 @@ def train(data_dir: Path, run_dir: Path, config: dict, resume: bool = False) -> 
         "wandb": False,
     }
 
+    kwargs.update(train_options(options, config))
     if resume:
         kwargs["resume"] = str(last.resolve())
 
