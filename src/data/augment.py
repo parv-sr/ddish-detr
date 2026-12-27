@@ -1,13 +1,10 @@
-"""Eight orientation-preserving transforms used by the YOLO11 baseline."""
+"""Eight orientation transforms, including rectangular nucleus crops."""
 
 from PIL import Image
 
 
 def orient(image: Image.Image, annotations: list[dict], k: int, flip: bool):
     width, height = image.size
-    if width != height:
-        raise ValueError("Quarter-turn augmentation requires square patches")
-
     boxes = [dict(ann, bbox=list(ann["bbox"])) for ann in annotations]
 
     if flip:
@@ -21,6 +18,7 @@ def orient(image: Image.Image, annotations: list[dict], k: int, flip: bool):
         for ann in boxes:
             x, y, w, h = ann["bbox"]
             ann["bbox"] = [y, width - x - w, h, w]
+        width, height = height, width
 
     for ann in boxes:
         ann["area"] = ann["bbox"][2] * ann["bbox"][3]

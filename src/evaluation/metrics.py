@@ -49,6 +49,7 @@ class APAccumulator:
         self.gt_count = np.zeros(len(class_names), dtype=np.int64)
         self.scores = [[] for _ in class_names]
         self.matches = [[] for _ in class_names]
+        self._ranked_cache = {}
 
     def update(self, scores: np.ndarray, pred_classes: np.ndarray,
                gt_classes: np.ndarray, ious: np.ndarray) -> None:
@@ -57,6 +58,7 @@ class APAccumulator:
         gt_classes = np.asarray(gt_classes, dtype=np.int64)
         ious = np.asarray(ious, dtype=np.float64)
 
+        self._ranked_cache.clear()
         if ious.shape != (len(scores), len(gt_classes)):
             raise ValueError("IoU matrix shape mismatch")
 
@@ -84,16 +86,67 @@ class APAccumulator:
             self.scores[class_id].append(scores[pred_ids])
             self.matches[class_id].append(correct)
 
+    def ranked(self, class_id: int) -> tuple[np.ndarray, np.ndarray]:
+        """Confidence-sorted scores and matched flags, cached across diagnostics."""
+        if class_id not in self._ranked_cache:
+            if not self.scores[class_id]:
+                return np.empty(0), np.empty((0, len(IOU_THRESHOLDS)), dtype=bool)
+            scores = np.concatenate(self.scores[class_id])
+            correct = np.concatenate(self.matches[class_id], axis=0)
+            order = np.argsort(-scores, kind="stable")
+            self._ranked_cache[class_id] = (scores[order], correct[order])
+        return self._ranked_cache[class_id]
+
+    def precision_recall(self, class_id: int) -> dict:
+        """Return measured PR operating points at distinct score cutoffs (IoU50)."""
+        scores, correct = self.ranked(class_id)
+        n_gt = int(self.gt_count[class_id])
+        if not len(scores):
+            return {"confidence": np.empty(0), "precision": np.empty(0),
+                    "recall": np.empty(0), "tp": np.empty(0, dtype=int),
+                    "fp": np.empty(0, dtype=int)}
+        # Group tied scores: equal-score predictions cannot be separated by a threshold.
+        ends = np.flatnonzero(np.r_[scores[:-1] != scores[1:], True])
+        tp = np.cumsum(correct[:, 0])[ends]
+        n = ends + 1
+        return {"confidence": scores[ends], "precision": tp / n,
+                "recall": tp / n_gt if n_gt else np.zeros(len(ends)),
+                "tp": tp, "fp": n - tp}
+
+    def operating_points(self, thresholds) -> list[dict]:
+        """P/R/F1 at all cutoffs without rerunning inference or greedy matching."""
+        thresholds = np.asarray(list(thresholds), dtype=float)
+        if thresholds.ndim != 1 or not np.isfinite(thresholds).all() or np.any(
+                (thresholds < 0) | (thresholds > 1)):
+            raise ValueError("Invalid confidence thresholds")
+        rows = [[] for _ in thresholds]
+        for class_id, name in enumerate(self.class_names):
+            scores, correct = self.ranked(class_id)
+            n_gt = int(self.gt_count[class_id])
+            n = np.searchsorted(-scores, -thresholds, side="right")
+            cumulative = np.r_[0, np.cumsum(correct[:, 0])]
+            for index, (total, tp) in enumerate(zip(n, cumulative[n], strict=True)):
+                tp, total = int(tp), int(total)
+                p = tp / total if total else 0.
+                r = tp / n_gt if n_gt else 0.
+                rows[index].append({
+                    "class": name, "gt": n_gt, "tp": tp, "fp": total - tp,
+                    "fn": n_gt - tp, "precision": p, "recall": r,
+                    "f1": 2 * p * r / (p + r) if p + r else 0.,
+                })
+        result = []
+        for threshold, points in zip(thresholds, rows, strict=True):
+            evaluable = [p for p in points if p["gt"]]
+            macro = {k: float(np.mean([p[k] for p in evaluable])) if evaluable else None
+                     for k in ("precision", "recall", "f1")}
+            result.append({"confidence": float(threshold), "classes": points, "macro": macro})
+        return result
+
     def summarize(self) -> dict:
         rows = []
 
         for class_id, name in enumerate(self.class_names):
-            scores = np.concatenate(self.scores[class_id])
-            correct = np.concatenate(self.matches[class_id], axis=0)
-
-            order = np.argsort(-scores, kind="stable")
-            scores = scores[order]
-            correct = correct[order]
+            scores, correct = self.ranked(class_id)
 
             n_gt = int(self.gt_count[class_id])
             selected = scores >= self.fixed_conf
