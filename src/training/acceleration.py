@@ -53,3 +53,8 @@ def configure_cuda(options):
     if options.get("tf32"):
         torch.set_float32_matmul_precision("high")
         torch.backends.cudnn.allow_tf32 = True
+
+
+def contiguous_state_dict(model):
+    """Serialize channels-last model weights without changing live parameters."""
+    return {key: value.contiguous() for key, value in model.state_dict().items()}

@@ -102,6 +102,10 @@ For RF-DETR use --model rfdetr_small in its separate dependency environment.
 Its native test directory aliases internal validation; only the shared
 evaluator reports independent held-out performance.
 
+## Optional accelerated RT-DETRv2 configuration
+
+See [acceleration and benchmarking](../../docs/rtdetr_acceleration.md) for the opt-in 256px protocol, CUDA flags and RAM caching. Default native resolution is unchanged. Accelerated runs require a fresh run root.
+
 ## Post-training diagnostics
 
 Not part of baseline runs. See [Experiment 03](../experiment_03_diagnostics/README.md)

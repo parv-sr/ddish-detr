@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 from src.data.coco import CocoDataset, collate_coco
 from src.data.records import SIGNAL_NAMES
 from src.models.rtdetrv2 import MODEL_ID, load_pretrained
-from src.training.acceleration import configure_cuda
+from src.training.acceleration import configure_cuda, contiguous_state_dict
 from src.training.epoch_log import (
     HISTORY_FIELDS, epoch_header, epoch_line, estimate, load_history,
 )
@@ -263,9 +263,10 @@ def train(data_dir: Path, run_dir: Path, config: dict,
 
         if improved:
             # Safetensors requires contiguous tensors, including channels-last weights.
-            kwargs = ({"state_dict": {k: v.contiguous() for k, v in model.state_dict().items()}}
-                      if channels_last else {})
-            model.save_pretrained(str(best), safe_serialization=True, **kwargs)
+            model.save_pretrained(
+                str(best), safe_serialization=True,
+                **({"state_dict": contiguous_state_dict(model)} if channels_last else {}),
+            )
             processor.save_pretrained(str(best))
 
         _save_last(last, model, optimizer, scheduler, scaler,

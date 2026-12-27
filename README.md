@@ -132,6 +132,10 @@ Use --folds SUBJECT [SUBJECT ...] for a subset, --dataset-root to override the s
 
 RT-DETRv2 prints one aligned row per completed epoch by default, with train/validation/best loss, learning rate, peak allocated GPU memory, epoch and cumulative training time, and estimated time remaining to the maximum epoch in the current fold (early stopping may finish earlier). Timing includes checkpoint writes. The same values are recorded in history.csv. Use --log-every N only for optional batch-level debugging.
 
+## Optional RT-DETRv2 acceleration
+
+See [accelerated training](docs/rtdetr_acceleration.md) for opt-in 256px input, fused AdamW, channels-last tensors, cuDNN benchmarking, TF32, supported SDPA and RAM image caching. A checkpoint-free benchmark measures training throughput before launching a new five-fold protocol. The native 640px defaults are unchanged; use a fresh run root and identical settings across folds.
+
 ## Evaluation and outputs
 
 The shared evaluator uses confidence-ranked, class-wise greedy matching at IoU 0.50 for fixed-threshold precision, recall and F1 (confidence 0.25). AP uses 101-point interpolation at confidence floor 0.001 and IoU thresholds 0.50:0.05:0.95. At most 300 predictions per crop are retained; no DETR NMS is applied. Undefined AP for classes absent from a held-out fold is reported as null, and macro metrics average evaluable classes.
