@@ -21,9 +21,9 @@ xywh, clipped at boundaries, and clipping is counted in the manifest.
 ## Splits and reproducibility
 
 Each run holds out one subject exclusively for final testing. Within each
-remaining subject, 20% of source-field groups (filename prefix before
+remaining subject, 10% of source-field groups (filename prefix before
 __nucleus_) are reserved for validation using sorted group names, Python
-random.Random(seed).shuffle and seed 42. The fraction is of groups, not
+one shared random.Random(seed) per partition, matching YOLO Experiment 10, and seed 42. The fraction is of groups, not
 individual images. No source field is shared by train and validation.
 The grouping assumption should be verified with the dataset owner.
 
@@ -41,25 +41,25 @@ augmentation. No architecture change or added NMS.
 
 ## Run from the repository root
 
-Prepare the first fold without a GPU:
+Prepare all five folds without a GPU:
 
 ~~~bash
 uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
-    --model rtdetrv2_s --held-out 50217_SK --prepare-only
+    --model rtdetrv2_s --prepare-only
 ~~~
 
 One real optimizer-step smoke test (requires CUDA and pretrained weights):
 
 ~~~bash
 uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
-    --model rtdetrv2_s --held-out 50217_SK --smoke-only
+    --model rtdetrv2_s --folds 50217_SK --smoke-only
 ~~~
 
-Train the baseline:
+Train all five folds sequentially:
 
 ~~~bash
 uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
-    --model rtdetrv2_s --held-out 50217_SK
+    --model rtdetrv2_s
 ~~~
 
 The default is up to 200 epochs, batch size 2, patience 30, LR 0.0001,
@@ -81,8 +81,17 @@ alias); macro map50_95 averages evaluable classes.
 Data: data/processed/experiment_02/50217_SK/
 Runs: runs/experiment_02_large_dataset/50217_SK/rtdetrv2_s/
 
-Repeat for 502452_SJ, 502459_SJ, 6291_SJ and 6888_SJ for LOSO CV. For
-RF-DETR use --model rfdetr_small in its separate dependency environment.
+Use --folds 502452_SJ to run a particular fold, or --folds with several
+subject IDs. --held-out is a backward-compatible single-fold alias.
+--dataset-root overrides the input path (alias: --raw-root).
+With --resume, completed folds are skipped, interrupted folds resume their
+own checkpoint and untouched folds start independently. Changing the
+protocol requires a fresh --run-root and, for split changes, --data-root.
+After all five held-out reports exist, summary_rtdetrv2_s.json is written
+at the run root with equal-fold mean and sample standard deviation (plus
+per-class statistics); no extra per-fold files are created.
+
+For RF-DETR use --model rfdetr_small in its separate dependency environment.
 Its native test directory aliases internal validation; only the shared
 evaluator reports independent held-out performance.
 

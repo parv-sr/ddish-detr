@@ -15,6 +15,7 @@ from PIL import Image
 from src.data.export_coco import _export_split
 
 
+FOLD_NAMES = ("50217_SK", "502452_SJ", "502459_SJ", "6291_SJ", "6888_SJ")
 CLASS_NAMES = ("HER2 (black)", "Chr17 (pink)", "Fusion", "HER2_cluster3")
 CLASS_MAP = {5: 0, 4: 1, 3: 2, 0: 3}
 OMIT_CLASSES = {1, 2}
@@ -121,18 +122,20 @@ def load_nuclei(raw_root: str | Path) -> tuple[list[dict], dict]:
 
 
 def split_loso(records: list[dict], held_out: str, seed: int = 42,
-               val_fraction: float = 0.2) -> dict[str, list[dict]]:
+               val_fraction: float = 0.10) -> dict[str, list[dict]]:
     """Reserve one subject for test and source-field groups for validation.
 
     Select validation groups independently within each remaining subject.
     Sorting relative group names, not absolute paths, makes splits portable.
+    A single RNG per partition matches ddish-yolo11 experiments.fivefold.data.
     """
-    if not 0 < val_fraction < 1:
-        raise ValueError("val_fraction must be between 0 and 1")
+    if not 0 < val_fraction < 0.5:
+        raise ValueError("val_fraction must be between 0 and 0.5")
     subjects = sorted({r["slide"] for r in records})
     if held_out not in subjects or len(subjects) < 2:
         raise ValueError(f"Invalid held-out subject {held_out!r}; available: {subjects}")
     splits = {"train": [], "valid": [], "test": []}
+    rng = random.Random(seed)
     for subject in subjects:
         subset = sorted((r for r in records if r["slide"] == subject),
                         key=lambda r: r["relative_path"])
@@ -142,7 +145,7 @@ def split_loso(records: list[dict], held_out: str, seed: int = 42,
         groups = sorted({r["group"] for r in subset})
         if len(groups) < 2:
             raise ValueError(f"Need at least two source fields for train/valid in {subject}")
-        random.Random(seed).shuffle(groups)
+        rng.shuffle(groups)
         n_val = min(len(groups) - 1, max(1, round(val_fraction * len(groups))))
         valid_groups = set(groups[:n_val])
         for record in subset:
@@ -170,7 +173,7 @@ def describe(records: list[dict]) -> dict:
 
 
 def prepare_nuclei(raw_root: str | Path, output_dir: str | Path, held_out: str,
-                   seed: int = 42, val_fraction: float = 0.2) -> dict:
+                   seed: int = 42, val_fraction: float = 0.10) -> dict:
     """Export a reproducible, immutable COCO train/valid/test dataset."""
     root, output = Path(raw_root).resolve(), Path(output_dir).resolve()
     if root == output or root in output.parents or output in root.parents:
@@ -183,6 +186,7 @@ def prepare_nuclei(raw_root: str | Path, output_dir: str | Path, held_out: str,
         "held_out_subject": held_out,
         "seed": seed,
         "val_fraction_groups_per_training_subject": val_fraction,
+        "split_algorithm": "yolo_fivefold_shared_rng_v1",
         "source_sha256_by_subject": fingerprints,
         "classes": list(CLASS_NAMES),
         "source_class_map": {str(k): v for k, v in sorted(CLASS_MAP.items())},
