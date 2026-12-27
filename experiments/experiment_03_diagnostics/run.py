@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from src.evaluation.evaluate import evaluate
+from experiments.experiment_03_diagnostics.evaluate import evaluate
 
 
 def main(argv=None):
@@ -26,9 +26,17 @@ def main(argv=None):
     if (baseline_root == output_root or baseline_root in output_root.parents
             or output_root in baseline_root.parents):
         raise ValueError("Diagnostics must use a separate output root")
-    return evaluate(args.model, weights, "data/YOLO_TRAIN_DATA", output,
-                    fixed_conf=args.fixed_conf, data_dir=args.data_root / args.held_out,
-                    eval_split="valid", diagnostics=True, visualize=args.visualize)
+    result = evaluate(args.model, weights, output, fixed_conf=args.fixed_conf,
+                      data_dir=args.data_root / args.held_out, visualize=args.visualize)
+    # An index at the dedicated runs root directs readers to each report guide.
+    output_root.mkdir(parents=True, exist_ok=True)
+    guides = sorted(output_root.glob("*/*/README.md"))
+    lines = ["# Experiment 03 diagnostic reports", "", "Validation-only reports:"]
+    for guide in guides:
+        relative = guide.relative_to(output_root).as_posix()
+        lines.append(f"- [{guide.parent.parent.name} / {guide.parent.name}]({relative})")
+    (output_root / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return result
 
 
 if __name__ == "__main__":

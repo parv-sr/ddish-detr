@@ -17,7 +17,8 @@ def test_diagnostics_are_separate_and_validation_only(tmp_path, monkeypatch):
     run.main(args + ["--output-root", str(output)])
     positional, kwargs = calls[0]
     assert positional[1] == baseline / "A" / "rtdetrv2_s" / "best"
-    assert positional[3] == output / "A" / "rtdetrv2_s"
-    assert kwargs["eval_split"] == "valid" and kwargs["diagnostics"]
+    assert positional[2] == output / "A" / "rtdetrv2_s"
+    assert kwargs["data_dir"].name == "A"
+    assert (output / "README.md").is_file()
     with pytest.raises(ValueError, match="separate"):
         run.main(args + ["--output-root", str(baseline / "diagnostics")])

@@ -1,21 +1,20 @@
-# Experiment 03 — Post-training diagnostics
+# Experiment 03 — Extended validation diagnostics
 
-This is a separate, opt-in experiment. Do not run it as part of Experiment 02.
-It loads the completed baseline checkpoint and its exact exported split.
-The confidence sweep uses internal validation only.
+Standalone evaluator; baseline training/evaluation modules are unchanged.
+One inference pass over internal validation using the saved checkpoint and
+processor. Never tunes on held-out test data.
 
 ~~~bash
 uv run --no-sync python -m experiments.experiment_03_diagnostics.run \
-    --model rtdetrv2_s --held-out 50217_SK --visualize 30
+    --model rtdetrv2_s --held-out 50217_SK \
+    --baseline-root runs/experiment_02_rtdetrv2_256_accel_bs32 \
+    --output-root runs/experiment_03_rtdetrv2_256_bs32 \
+    --fixed-conf .25 --visualize 100
 ~~~
 
-Outputs are isolated under runs/experiment_03_diagnostics/<subject>/<model>/:
-metrics.json, signals.csv, predictions.jsonl, confidence_sweep.csv/json,
-precision_recall.csv/png, precision/recall/F1 confidence PNGs, and
-side-by-side prediction images. Inference runs once. No baseline artifacts
-are modified. Matplotlib is required for plots.
-
-After selecting a threshold on validation, a separate explicit call to
-src.evaluation.evaluate with --eval-split test --fixed-conf VALUE and an
-output directory outside the baseline can measure the chosen threshold.
-Do not tune using the held-out test subject.
+Use a fresh output root under runs/. Each report contains README.md with a
+file-by-file interpretation guide, and the root README links to its reports.
+The extended artifacts include raw predictions, confidence/PR curves,
+FP/FN attribution, targeted galleries, class-aware NMS replay and count
+errors. Thresholds and NMS are diagnostic only; baseline metrics are unchanged.
+Matplotlib is required.
