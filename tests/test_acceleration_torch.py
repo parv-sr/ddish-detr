@@ -90,7 +90,8 @@ def test_sdpa_nested_resnet_checkpoint_load(tmp_path):
             "out_indices": [2, 3, 4],
         },
         encoder_in_channels=[128, 256, 512],
-        decoder_layers=1,
+        # Match the R18 checkpoint: tied-weight patterns need a second head.
+        decoder_layers=3,
         id2label=dict(enumerate(classes)),
         label2id={name: i for i, name in enumerate(classes)},
     )
