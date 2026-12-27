@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from src.run_metadata import find_run_info, run_info_path
+
 
 def check_cuda() -> None:
     if not torch.cuda.is_available():
@@ -35,7 +37,9 @@ def set_seed(seed: int = 42) -> None:
 def save_run_info(run_dir: Path, model: str, config: dict,
                   manifest: dict, resume: bool) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
-    path = run_dir / "run.json"
+    legacy = not manifest.get("dataset")
+    path = (find_run_info(run_dir) if resume and not legacy
+            else run_info_path(run_dir, legacy=legacy))
 
     packages = {}
     for name in ("numpy", "pillow", "pyyaml", "torch", "torchvision",
@@ -79,4 +83,5 @@ def save_run_info(run_dir: Path, model: str, config: dict,
             f"Run directory is not empty: {run_dir}. Use --resume or --run-root."
         )
 
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(info, indent=2, default=str), encoding="utf-8")

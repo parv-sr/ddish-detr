@@ -165,6 +165,12 @@ def train(data_dir: Path, run_dir: Path, config: dict,
 
     fields = ["epoch", "train_total", "val_total", "lr", "seconds"]
 
+    if resume and bad_epochs >= int(config["patience"]):
+        if not (best / "config.json").is_file():
+            raise FileNotFoundError(f"Missing RT-DETRv2 best checkpoint: {best}")
+        print("Training already early-stopped; reusing best checkpoint.", flush=True)
+        return best
+
     for epoch in range(start_epoch, int(config["epochs"]) + 1):
         started = time.perf_counter()
         torch.cuda.reset_peak_memory_stats(device)
