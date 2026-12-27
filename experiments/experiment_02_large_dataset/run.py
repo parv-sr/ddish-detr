@@ -45,7 +45,8 @@ def parse_args(argv=None):
     parser.add_argument("--conf", type=float, default=0.001)
     parser.add_argument("--fixed-conf", type=float, default=0.25)
     parser.add_argument("--max-det", type=int, default=300)
-    parser.add_argument("--imgsz", type=int, help="RT-DETR square input size; default native 640")
+    parser.add_argument("--imgsz", type=int, help="Square input size; defaults to native model resolution")
+    parser.add_argument("--grad-accum-steps", type=int, help="RF-DETR gradient accumulation steps")
     for option in OPTIONS:
         parser.add_argument("--" + option.replace("_", "-"), action="store_true")
     parser.add_argument("--benchmark-steps", type=int, default=0,
@@ -65,8 +66,15 @@ def parse_args(argv=None):
         options = performance_options(args)
     except ValueError as exc:
         parser.error(str(exc))
-    if args.model != "rtdetrv2_s" and (options or args.benchmark_steps):
-        parser.error("Acceleration and benchmark flags currently support RT-DETRv2 only")
+    if args.model == "rfdetr_small":
+        unsupported = set(options) - {"imgsz", "fused_adamw", "tf32", "cudnn_benchmark"}
+        if unsupported or args.benchmark_steps:
+            parser.error("RF-DETR does not support these RT-DETR flags: "
+                         + ", ".join(sorted(unsupported | ({"benchmark_steps"} if args.benchmark_steps else set()))))
+        if args.grad_accum_steps is not None and args.grad_accum_steps < 1:
+            parser.error("grad-accum-steps must be positive")
+    elif args.grad_accum_steps is not None:
+        parser.error("grad-accum-steps is RF-DETR only")
     if args.benchmark_steps and (len(args.folds) != 1 or args.prepare_only or args.smoke_only):
         parser.error("Benchmark requires exactly one --folds SUBJECT and no other mode")
     if args.resume and (args.prepare_only or args.smoke_only or args.benchmark_steps):
@@ -91,6 +99,9 @@ def config_for(args):
             config[key] = getattr(args, key)
     config["class_names"] = list(CLASS_NAMES)
     options = performance_options(args)
+    if args.model == "rfdetr_small" and (options or args.grad_accum_steps is not None):
+        options["grad_accum_steps"] = args.grad_accum_steps or 1
+        options["seed"] = args.seed
     if options:
         config["performance"] = options
     config["evaluation"] = {"minimum_ap_conf": args.conf, "fixed_prf1_conf": args.fixed_conf,

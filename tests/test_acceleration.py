@@ -32,7 +32,7 @@ def test_acceleration_cli_and_legacy_protocol(tmp_path):
     with pytest.raises(ValueError, match="protocol changed"):
         run.check_protocol(info, config, accelerated)
     for cli in (["--model", "rtdetrv2_s", "--imgsz", "250"],
-                ["--model", "rfdetr_small", "--fused-adamw"],
+                ["--model", "rfdetr_small", "--channels-last"],
                 ["--model", "rtdetrv2_s", "--benchmark-steps", "100"],
                 ["--model", "rtdetrv2_s", "--folds", "50217_SK",
                  "--benchmark-steps", "100", "--resume"]):
