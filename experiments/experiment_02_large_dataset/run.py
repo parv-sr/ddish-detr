@@ -39,7 +39,8 @@ def parse_args(argv=None):
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--workers", type=int)
     parser.add_argument("--lr", type=float)
-    parser.add_argument("--log-every", type=int, default=30)
+    parser.add_argument("--log-every", type=int, default=0,
+                        help="Optional batch debug logs; 0 prints only epoch summaries")
     parser.add_argument("--conf", type=float, default=0.001)
     parser.add_argument("--fixed-conf", type=float, default=0.25)
     parser.add_argument("--max-det", type=int, default=300)
@@ -76,7 +77,7 @@ def config_for(args):
                             "max_det": args.max_det}
     if (config["epochs"] < 1 or config["batch_size"] < 1
             or not math.isfinite(config["lr"]) or config["lr"] <= 0
-            or config["workers"] < 0 or args.log_every < 1):
+            or config["workers"] < 0 or args.log_every < 0):
         raise ValueError("Invalid training configuration")
     return config
 

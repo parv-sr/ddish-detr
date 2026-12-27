@@ -74,7 +74,7 @@ Each generated fold has train, valid and test COCO directories plus manifest.jso
 
 The four-class detection heads are adapted to the target label space. No architectural changes are made. RT-DETRv2 uses the pretrained image processor, training-only color-preserving flips/quarter-turn rotations (including rectangular images), AdamW with weight decay 1e-4, cosine annealing and FP16 AMP. RF-DETR uses its native training procedure and augmentation. Native input sizes are retained from Experiment 01; changing resolution or preprocessing is a separate controlled experiment.
 
-Both model configurations currently specify up to 200 epochs, batch size 2, learning rate 1e-4, workers 0, early stopping patience 30 and min_delta 0.001. See the model YAMLs in experiments/experiment_02_large_dataset/configs. These are DETR-specific defaults, not the YOLO hyperparameters.
+Both model configurations specify up to 200 epochs, learning rate 1e-4, workers 0, early stopping patience 30 and min_delta 0.001. RT-DETRv2 defaults to batch size 4 in Experiment 02; RF-DETR remains at batch size 2. See the model YAMLs in experiments/experiment_02_large_dataset/configs. These are DETR-specific defaults, not the YOLO hyperparameters.
 
 ## Installation and environment
 
@@ -126,9 +126,11 @@ uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
     --model rtdetrv2_s --resume 2>&1 | tee -a experiment_02_rtdetrv2_s.log
 ~~~
 
-The runner skips completed folds, resumes interrupted folds from their own checkpoint and initializes untouched folds independently. If outputs exist without a resumable checkpoint, inspect the partial run or use a fresh run root. Do not resume from a partial temporary file.
+The runner skips completed folds, resumes interrupted folds from their own checkpoint and initializes untouched folds independently. If an existing RT-DETRv2 run started with batch size 2, resume with --batch-size 2; use a fresh run root for a new batch-size-4 study. If outputs exist without a resumable checkpoint, inspect the partial run or use a fresh run root. Do not resume from a partial temporary file.
 
 Use --folds SUBJECT [SUBJECT ...] for a subset, --dataset-root to override the source location, --data-root to override the COCO export root, or --run-root to override results. Other options include --epochs, --batch-size, --workers, --lr, --seed, --val-fraction, --log-every, --conf, --fixed-conf, --max-det and --skip-eval. Changing protocol settings requires a fresh run root; changing split settings requires a fresh data root as well. Earlier 20% validation exports are incompatible with the current 10% shared-RNG protocol. Use --model rfdetr_small with its own environment for the other detector; its native smoke run uses --epochs 1 --folds SUBJECT and a separate run root.
+
+RT-DETRv2 prints one aligned row per completed epoch by default, with train/validation/best loss, learning rate, peak allocated GPU memory, epoch and cumulative training time, and estimated time remaining to the maximum epoch in the current fold (early stopping may finish earlier). Timing includes checkpoint writes. The same values are recorded in history.csv. Use --log-every N only for optional batch-level debugging.
 
 ## Evaluation and outputs
 

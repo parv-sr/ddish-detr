@@ -62,12 +62,19 @@ uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
     --model rtdetrv2_s
 ~~~
 
-The default is up to 200 epochs, batch size 2, patience 30, LR 0.0001,
-workers 0. Override these explicitly if needed. Use --resume with the
-identical configuration to resume an interrupted run. Validation is used
+The default is up to 200 epochs, batch size 4 for RT-DETRv2 (2 for RF-DETR),
+patience 30, LR 0.0001, workers 0. Override these explicitly if needed. Use --resume with the
+identical configuration to resume an interrupted run (explicitly pass
+--batch-size 2 for RT-DETRv2 runs already started at batch size 2). Validation is used
 for checkpoint selection; the only final metrics.json reports the held-out
 test subject with confidence 0.25, IoU 0.50, AP score floor 0.001,
 maximum 300 predictions and no NMS.
+
+RT-DETRv2 logs one row per completed epoch by default: losses, learning rate,
+peak allocated GPU memory, epoch time, elapsed time, fold ETA and best/stale
+status. ETA uses the last five epoch durations and assumes the maximum epoch
+budget; early stopping can shorten it. Batch debug logs are opt-in via
+--log-every N.
 
 Each completed RT-DETRv2 run contains only best/ (one model checkpoint
 plus its processor/config), last.pt, history.csv and metrics.json.

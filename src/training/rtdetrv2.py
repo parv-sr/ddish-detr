@@ -11,6 +11,9 @@ from torch.utils.data import DataLoader
 from src.data.coco import CocoDataset, collate_coco
 from src.data.records import SIGNAL_NAMES
 from src.models.rtdetrv2 import MODEL_ID, load_pretrained
+from src.training.epoch_log import (
+    HISTORY_FIELDS, epoch_header, epoch_line, estimate, load_history,
+)
 
 
 def _loader(folder: Path, processor, batch_size: int, workers: int, augment: bool):
@@ -25,7 +28,7 @@ def _loader(folder: Path, processor, batch_size: int, workers: int, augment: boo
     )
 
 
-def _epoch(model, loader, optimizer, scaler, device, log_every: int = 30) -> float:
+def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0) -> float:
     training = optimizer is not None
     model.train(training)
     total = 0.0
@@ -60,7 +63,8 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 30) -> flo
         total += batch_loss * pixels.shape[0]
         images_seen += pixels.shape[0]
 
-        if batch_number == 1 or batch_number % log_every == 0 or batch_number == len(loader):
+        if log_every and (batch_number == 1 or batch_number % log_every == 0
+                          or batch_number == len(loader)):
             stage = "train" if training else "valid"
             seconds = time.perf_counter() - started
             allocated = torch.cuda.memory_allocated(device) / 2**30
@@ -80,8 +84,6 @@ def _save_last(path: Path, model, optimizer, scheduler, scaler, epoch: int,
                best_val: float, bad_epochs: int) -> None:
     tmp = path.with_suffix(".tmp")
     free_gib = shutil.disk_usage(path.parent).free / 2**30
-    print(f"  Saving resumable checkpoint: {path} | disk free {free_gib:.2f} GiB",
-          flush=True)
 
     try:
         torch.save({
@@ -104,15 +106,12 @@ def _save_last(path: Path, model, optimizer, scheduler, scaler, epoch: int,
             "Check 'df -h .', 'df -i .', filesystem quota, and write permissions."
         ) from error
 
-    size_mib = path.stat().st_size / 2**20
-    print(f"  Saved {path.name}: {size_mib:.1f} MiB", flush=True)
-
 
 def train(data_dir: Path, run_dir: Path, config: dict,
           resume: bool = False, smoke_only: bool = False,
-          log_every: int = 30) -> Path | None:
-    if log_every < 1:
-        raise ValueError("log_every must be positive")
+          log_every: int = 0) -> Path | None:
+    if log_every < 0:
+        raise ValueError("log_every must be nonnegative")
 
     device = torch.device("cuda")
     processor, model = load_pretrained(
@@ -135,8 +134,8 @@ def train(data_dir: Path, run_dir: Path, config: dict,
 
     if smoke_only:
         batch = next(iter(train_loader))
-        _epoch(model, [batch], optimizer, scaler, device, log_every=1)
-        print("RT-DETRv2 full forward/backward/optimizer smoke step passed.")
+        loss = _epoch(model, [batch], optimizer, scaler, device)
+        print(f"RT-DETRv2 optimizer smoke step passed | batch={len(batch['pixel_values'])} | loss={loss:.4f}")
         print("CUDA peak allocated:", round(torch.cuda.max_memory_allocated() / 2**30, 2), "GiB")
         return None
 
@@ -146,6 +145,7 @@ def train(data_dir: Path, run_dir: Path, config: dict,
     start_epoch = 1
     best_val = float("inf")
     bad_epochs = 0
+    durations = []
 
     if resume:
         if not last.is_file():
@@ -163,7 +163,7 @@ def train(data_dir: Path, run_dir: Path, config: dict,
         if not history.is_file():
             raise FileNotFoundError(f"Missing training history: {history}")
 
-    fields = ["epoch", "train_total", "val_total", "lr", "seconds"]
+        durations = load_history(history, start_epoch - 1)
 
     if resume and bad_epochs >= int(config["patience"]):
         if not (best / "config.json").is_file():
@@ -171,7 +171,14 @@ def train(data_dir: Path, run_dir: Path, config: dict,
         print("Training already early-stopped; reusing best checkpoint.", flush=True)
         return best
 
-    for epoch in range(start_epoch, int(config["epochs"]) + 1):
+    epochs = int(config["epochs"])
+    patience = int(config["patience"])
+    print(f"RT-DETRv2 | batch={config['batch_size']} | epochs={epochs} | "
+          "ETA to maximum epochs in this fold (early stopping may finish sooner)", flush=True)
+    print(epoch_header(), flush=True)
+    print("-" * len(epoch_header()), flush=True)
+
+    for epoch in range(start_epoch, epochs + 1):
         started = time.perf_counter()
         torch.cuda.reset_peak_memory_stats(device)
         train_loss = _epoch(model, train_loader, optimizer, scaler, device, log_every)
@@ -189,28 +196,21 @@ def train(data_dir: Path, run_dir: Path, config: dict,
         else:
             bad_epochs += 1
 
-        elapsed = time.perf_counter() - started
         peak_gib = torch.cuda.max_memory_allocated(device) / 2**30
 
-        print(
-            f"Epoch {epoch:3d}/{config['epochs']} | train {train_loss:.4f} | "
-            f"val {val_loss:.4f} | best {best_val:.4f} | lr {rate:.2e} | "
-            f"stale {bad_epochs}/{config['patience']} | {elapsed:.1f}s | "
-            f"CUDA peak {peak_gib:.2f} GiB"
-            + (" | NEW BEST" if improved else ""),
-            flush=True,
-        )
-
         if improved:
-            print("  Saving best model weights...", flush=True)
             model.save_pretrained(str(best), safe_serialization=True)
             processor.save_pretrained(str(best))
 
         _save_last(last, model, optimizer, scheduler, scaler,
                    epoch, best_val, bad_epochs)
 
+        elapsed = time.perf_counter() - started
+        durations.append(elapsed)
+        cumulative = sum(durations)
+        eta = estimate(durations, 0 if bad_epochs >= patience else epochs - epoch)
         with history.open("a", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=fields)
+            writer = csv.DictWriter(file, fieldnames=HISTORY_FIELDS)
             if file.tell() == 0:
                 writer.writeheader()
 
@@ -220,7 +220,14 @@ def train(data_dir: Path, run_dir: Path, config: dict,
                 "val_total": val_loss,
                 "lr": rate,
                 "seconds": round(elapsed, 1),
+                "peak_allocated_gib": round(peak_gib, 3),
+                "elapsed_seconds": round(cumulative, 1),
+                "eta_seconds": round(eta, 1),
             })
+
+        print(epoch_line(epoch, epochs, train_loss, val_loss, best_val, rate,
+                         peak_gib, elapsed, cumulative, eta, improved,
+                         bad_epochs, patience), flush=True)
 
         if bad_epochs >= int(config["patience"]):
             print("Validation loss early stopping.")
