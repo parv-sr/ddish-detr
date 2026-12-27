@@ -22,9 +22,9 @@ xywh, clipped at boundaries, and clipping is counted in the manifest.
 
 Each run holds out one subject exclusively for final testing. Within each
 remaining subject, 10% of source-field groups (filename prefix before
-__nucleus_) are reserved for validation using sorted group names, Python
-one shared random.Random(seed) per partition, matching YOLO Experiment 10, and seed 42. The fraction is of groups, not
-individual images. No source field is shared by train and validation.
+__nucleus_) are reserved for validation using sorted group names and one shared Python
+random.Random(seed) per partition, matching YOLO Experiment 10 (seed 42).
+The fraction is of groups, not individual images. No source field is shared by train and validation.
 The grouping assumption should be verified with the dataset owner.
 
 The manifest records image membership, per-class counts, empty labels,

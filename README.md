@@ -1,112 +1,171 @@
 # D-DISH Detection Transformers
 
-Reproducible detection-only Transformer baselines for **D-DISH breast-cancer microscopy**. We fine-tune official COCO-pretrained **RT-DETRv2-R18** (PekingU) and **RF-DETR Small** (Roboflow) to localize three gene-signal categories. No model architecture changes are made in Experiment 01.
+Detection-only Transformer baselines for **dual in situ hybridization (D-DISH) breast-cancer microscopy**, developed alongside [ddish-yolo11](https://github.com/parv-sr/ddish-yolo11). The current objective is to compare pretrained DETR detectors and YOLO11 variants on the same subject-held-out nucleus-crop dataset, with a reproducible evaluation protocol.
 
-## Current workflow: Experiment 02 (15,579 nucleus crops)
+## Project status
 
-All new experiments use the subject-organized YOLO dataset at
-`data/YOLO_TRAIN_DATA/<subject>/{images,labels,data.yaml}`.
-Do not modify or commit source images/labels. The legacy 900-patch
-Experiment 01 instructions below remain solely for historical reproducibility.
+| Experiment | Dataset and purpose | Status |
+| --- | --- | --- |
+| [01 — Original baselines](experiments/experiment_01_baselines/README.md) | 900 patches, three classes, random 720/180 split | Historical; retained for reproducibility |
+| [02 — Large dataset](experiments/experiment_02_large_dataset/README.md) | 15,579 nucleus crops, four classes, five subject-held-out folds | Current baseline protocol; GPU runs pending |
+| [03 — Diagnostics](experiments/experiment_03_diagnostics/README.md) | Confidence sweeps, PR curves and visual error analysis | Separate opt-in workflow, deferred until baselines finish |
 
-See [Experiment 02](experiments/experiment_02_large_dataset/README.md) for
-four-class mapping, deterministic subject-held-out splits, server commands,
-and the minimal baseline artifact layout. Optional confidence diagnostics live in
-[Experiment 03](experiments/experiment_03_diagnostics/README.md), not baseline runs.
-
-## Models
-
-| Baseline | Pretraining | Training implementation | Native resolution |
-| --- | --- | --- | --- |
-| RT-DETRv2-S | [PekingU/rtdetr_v2_r18vd](https://huggingface.co/PekingU/rtdetr_v2_r18vd) | Hugging Face Transformers | 640 × 640 |
-| RF-DETR Small | [rf-detr-small.pth](https://github.com/roboflow/rf-detr) | Official RF-DETR package | 512 × 512 |
-
-Both checkpoints are COCO-pretrained. The detector classification head is adapted to Fusion, Chr17 (pink), and HER2 (black), indexed **0, 1, 2**. Nuclei and sparse cluster/exclude annotations are not used for Experiment 01.
+No nucleus segmentation targets exist in the new dataset. Self-supervised learning and architecture/resolution ablations are deferred. Do not compare results from Experiment 01 directly with Experiment 02: the dataset, label space and split protocol differ.
 
 ## Dataset
 
-Put the original dataset under the unchanged CVAT/COCO structure:
+Place the original YOLO-format dataset at data/YOLO_TRAIN_DATA:
 
 ~~~text
-data/raw/
-├── 503610SL-SNG/
-│   ├── patches/
-│   └── initial_annotations/instances_default.json
-├── 503674SL-SNG/
-│   ├── patches/
-│   └── initial_annotations/instances_default.json
-└── 503763SL-SNG/
-    ├── patches/
-    └── initial_annotations/instances_default.json
+data/YOLO_TRAIN_DATA/
+├── 50217_SK/
+│   ├── images/
+│   ├── labels/
+│   └── data.yaml
+├── 502452_SJ/
+├── 502459_SJ/
+├── 6291_SJ/
+└── 6888_SJ/
 ~~~
 
-Images and annotations are never modified under data/raw. Dataset preparation makes a separate COCO export in data/processed/experiment_01 with train and valid directories plus a source-annotation manifest. It reproduces the **same random 720/180 split, seed 42**, as ddish-yolo11 (not a grouped independent-slide validation). Reused exports are checked against the original annotation hashes and validation membership.
+Each of the five subject folders has the same structure. Images are RGB nucleus crops of variable dimensions and aspect ratios, not fixed 256 × 256 patches. Label rows are normalized YOLO bounding boxes (class, center x, center y, width, height). The five original YAMLs define six source IDs.
 
-## Installation
+| Subject | Crops | Originally empty labels | Black | Pink | Fusion | Cluster3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50217_SK | 3446 | 1542 | 3031 | 2559 | 593 | 194 |
+| 502452_SJ | 2425 | 962 | 3731 | 3950 | 773 | 46 |
+| 502459_SJ | 3947 | 1755 | 4454 | 4160 | 873 | 6 |
+| 6291_SJ | 2939 | 482 | 6462 | 3520 | 891 | 34 |
+| 6888_SJ | 2822 | 782 | 6048 | 3882 | 878 | 40 |
+| **Total** | **15579** | **5523** | **23726** | **18071** | **4008** | **320** |
 
-Python **3.11**, uv, and a working CUDA-enabled PyTorch installation are required for training. Install **one model stack at a time**:
+The source has 46,145 annotations; Experiment 02 retains 46,125 using the following mapping:
+
+| Source ID | Detector ID | Class |
+| ---: | ---: | --- |
+| 5 | 0 | HER2 (black) |
+| 4 | 1 | Chr17 (pink) |
+| 3 | 2 | Fusion |
+| 0 | 3 | HER2_cluster3 |
+| 1 | — | HER2_cluster6 (omit 20 annotations) |
+| 2 | — | HER2_cluster12 (omit; no annotations present) |
+
+All images and original empty-label examples are retained. Omitted objects are treated as background, not ignored regions; crops with only omitted annotations become empty for this task. The loader validates source mapping and image-label correspondence, converts boxes to pixel-space COCO xywh and records boundary clipping. It never modifies source files. Generated COCO datasets, source data and model outputs are Git-ignored.
+
+## Five-fold protocol
+
+Experiment 02 runs **all five leave-one-subject-out (LOSO) folds sequentially** by default. In each fold:
+
+1. Reserve the designated subject for final testing.
+2. From the other four subjects, reserve approximately 10% of source-field groups within each subject for internal validation; train on the rest.
+3. Initialize independently from the official COCO-pretrained checkpoint; use internal validation for best-checkpoint selection.
+4. Evaluate the best checkpoint on the held-out subject once using the shared detector evaluator.
+
+The source-field group is the filename prefix before __nucleus_. The grouping assumption should be confirmed with the dataset owner. Sorted group names, a single Python RNG per partition and seed 42 match the current YOLO Experiment 10 partitioning algorithm. The 10% is a fraction of groups, not images. Matching splits alone do not make the existing six-class YOLO results directly comparable to these four-class results; the four-class YOLO experiment must use the same task definition and split membership.
+
+Each generated fold has train, valid and test COCO directories plus manifest.json with relative image membership, source fingerprints, class mapping and counts. All folds share the same protocol. Neither checkpoint selection nor threshold tuning may use the held-out test subject.
+
+## Models and defaults
+
+| Model argument | Official COCO checkpoint | Implementation | Input size | Best checkpoint criterion |
+| --- | --- | --- | --- | --- |
+| rtdetrv2_s | [PekingU/rtdetr_v2_r18vd](https://huggingface.co/PekingU/rtdetr_v2_r18vd) | Hugging Face Transformers | 640 × 640 | Internal validation loss |
+| rfdetr_small | [rf-detr-small.pth](https://github.com/roboflow/rf-detr) | Official RF-DETR package | 512 × 512 | Native validation mAP |
+
+The four-class detection heads are adapted to the target label space. No architectural changes are made. RT-DETRv2 uses the pretrained image processor, training-only color-preserving flips/quarter-turn rotations (including rectangular images), AdamW with weight decay 1e-4, cosine annealing and FP16 AMP. RF-DETR uses its native training procedure and augmentation. Native input sizes are retained from Experiment 01; changing resolution or preprocessing is a separate controlled experiment.
+
+Both model configurations currently specify up to 200 epochs, batch size 2, learning rate 1e-4, workers 0, early stopping patience 30 and min_delta 0.001. See the model YAMLs in experiments/experiment_02_large_dataset/configs. These are DETR-specific defaults, not the YOLO hyperparameters.
+
+## Installation and environment
+
+Python 3.11, uv and CUDA-enabled PyTorch are required for training. For a fresh environment, install one model extra at a time:
 
 ~~~bash
 uv sync --extra rtdetr
-# Or, in a separate virtual environment:
+# Or in a separate environment:
 uv sync --extra rfdetr
 ~~~
 
-Verify CUDA before launching:
+The extras conflict intentionally. On an existing GPU environment, avoid an unnecessary sync that could replace the working CUDA build. Verify the selected stack:
 
 ~~~bash
-uv run --no-sync python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"
-~~~
-
-If CUDA is False, replace the CPU PyTorch build with a CUDA wheel compatible with your NVIDIA driver using the [official PyTorch selector](https://pytorch.org/get-started/locally/), then keep using uv run --no-sync to avoid changing it. RT-DETRv2 and RF-DETR have different dependencies; use separate uv environments or reinstall the selected extra when switching. Resolve and commit an uv.lock for the platform used for the study; do not treat a floating resolver result as a permanent software specification.
-
-## Experiment 01
-
-Run from the repository root. Dataset preparation is automatic:
-
-~~~bash
-uv run --no-sync python -m experiments.experiment_01_baselines.run --model rtdetrv2_s
-uv run --no-sync python -m experiments.experiment_01_baselines.run --model rfdetr_small
-~~~
-
-Options: --prepare-only exports data without a GPU; --smoke-only performs one RT-DETRv2 optimizer step without writing run checkpoints; --epochs 1 is the RF-DETR native smoke run. --batch-size 1 reduces GPU memory demand. --skip-eval skips final shared evaluation. RT-DETRv2 prints batch/average losses and CUDA memory every 30 batches; use --log-every 10 for more detail. Each epoch summary is printed before checkpoint writes.
-
-Resume an interrupted run **with the same configuration**:
-
-~~~bash
-uv run --no-sync python -m experiments.experiment_01_baselines.run --model rtdetrv2_s --resume
-uv run --no-sync python -m experiments.experiment_01_baselines.run --model rfdetr_small --resume
-~~~
-
-RT-DETRv2 writes last.pt, history.csv, and best/; RF-DETR writes last.ckpt and checkpoint_best_total.pth, along with its own training logs. Runs and all generated datasets are Git-ignored. The runner refuses CPU training and reusing a nonempty run directory without --resume.
-
-If torch.save fails, check disk space and inodes with `df -h .` and `df -i .`. An incomplete first epoch has no valid last.pt: use a fresh --run-root once the storage issue is fixed; do not resume from a partial .tmp file.
-
-## Evaluation
-
-A common Python evaluator reports per-class and macro precision, recall, F1, AP50 and AP50–95, with the same greedy IoU matching and 101-point AP interpolation as the ddish-yolo11 repository. P/R/F1 use confidence 0.25; AP retains detections from confidence 0.001; IoU thresholds are 0.50–0.95; top 300 predictions per patch are retained. DETR predictions are **not passed through NMS**.
-
-To re-evaluate a saved checkpoint:
-
-~~~bash
-uv run --no-sync python -m src.evaluation.evaluate --model rtdetrv2_s --weights runs/experiment_01_baselines/rtdetrv2_s/best --output-dir runs/experiment_01_baselines/rtdetrv2_s/evaluation_best
-uv run --no-sync python -m src.evaluation.evaluate --model rfdetr_small --weights runs/experiment_01_baselines/rfdetr_small/checkpoint_best_total.pth --output-dir runs/experiment_01_baselines/rfdetr_small/evaluation_best
-~~~
-
-Results are saved to metrics.json and signals.csv. **Caveat:** these are detection-only models, while the YOLO11l reference was jointly trained with nucleus segmentation. Input resolutions, native augmentation and best-checkpoint selection differ; they must be documented when interpreting architectural comparisons. The patch-random split may also share source fields between training and validation, so results are not independent-slide generalization estimates.
-
-## Reproducibility
-
-The repository provides per-model YAML configurations, the data manifest, run.json, model checkpoints, and unit tests:
-
-~~~bash
+uv run --no-sync python -c "import torch; print(torch.__version__, torch.version.cuda); print(torch.cuda.is_available()); assert torch.cuda.is_available()"
 uv run --no-sync python -m pytest -q
 ~~~
 
-The training runs require a real CUDA machine and the original 900 images; lightweight tests use synthetic fixtures. Preserve the resolved dependency lock, checkpoint identities, CUDA/PyTorch versions, and run configuration with published results.
+For RT-DETRv2, confirm transformers, scipy and safetensors are installed. The diagnostics and associated tests also require matplotlib. Install missing packages into the existing environment rather than replacing its CUDA PyTorch unnecessarily. Record the resolved dependencies, CUDA runtime, GPU and checkpoint identities for reproducibility.
+
+## Run Experiment 02
+
+From the repository root on the RTX 3060 server:
+
+~~~bash
+cd /home/parv/parv/ddish-detr
+git switch main
+git pull --ff-only origin main
+
+# Confirm all five fold exports and class counts (CPU-only).
+uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
+    --model rtdetrv2_s --prepare-only
+
+# One real GPU optimizer step, no training checkpoints.
+uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
+    --model rtdetrv2_s --folds 50217_SK --smoke-only
+
+# Full five-fold baseline; use tmux for long SSH sessions.
+set -o pipefail
+uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
+    --model rtdetrv2_s 2>&1 | tee experiment_02_rtdetrv2_s.log
+~~~
+
+Resume the same protocol after interruption:
+
+~~~bash
+set -o pipefail
+uv run --no-sync python -m experiments.experiment_02_large_dataset.run \
+    --model rtdetrv2_s --resume 2>&1 | tee -a experiment_02_rtdetrv2_s.log
+~~~
+
+The runner skips completed folds, resumes interrupted folds from their own checkpoint and initializes untouched folds independently. If outputs exist without a resumable checkpoint, inspect the partial run or use a fresh run root. Do not resume from a partial temporary file.
+
+Use --folds SUBJECT [SUBJECT ...] for a subset, --dataset-root to override the source location, --data-root to override the COCO export root, or --run-root to override results. Other options include --epochs, --batch-size, --workers, --lr, --seed, --val-fraction, --log-every, --conf, --fixed-conf, --max-det and --skip-eval. Changing protocol settings requires a fresh run root; changing split settings requires a fresh data root as well. Earlier 20% validation exports are incompatible with the current 10% shared-RNG protocol. Use --model rfdetr_small with its own environment for the other detector; its native smoke run uses --epochs 1 --folds SUBJECT and a separate run root.
+
+## Evaluation and outputs
+
+The shared evaluator uses confidence-ranked, class-wise greedy matching at IoU 0.50 for fixed-threshold precision, recall and F1 (confidence 0.25). AP uses 101-point interpolation at confidence floor 0.001 and IoU thresholds 0.50:0.05:0.95. At most 300 predictions per crop are retained; no DETR NMS is applied. Undefined AP for classes absent from a held-out fold is reported as null, and macro metrics average evaluable classes.
+
+~~~text
+runs/experiment_02_large_dataset/
+├── 50217_SK/
+│   ├── .metadata/rtdetrv2_s.json
+│   └── rtdetrv2_s/
+│       ├── best/
+│       ├── last.pt
+│       ├── history.csv
+│       └── metrics.json
+├── 502452_SJ/
+├── 502459_SJ/
+├── 6291_SJ/
+├── 6888_SJ/
+└── summary_rtdetrv2_s.json
+~~~
+
+Each model/fold output directory has two checkpoints, epoch history and one final held-out metrics JSON. The RT-DETRv2 best checkpoint is a Hugging Face model/processor directory; last.pt includes optimizer, scheduler and scaler states. RF-DETR publishes checkpoint_best_total.pth, last.ckpt and its native metrics history as history.csv; native scratch files are removed after successful publication. Provenance is kept in a sibling .metadata directory.
+
+The JSON contains per-class ground-truth and TP/FP/FN counts, precision, recall, F1, AP50 and AP50-95 (map50_95 is a compatibility alias per class), plus macro metrics. A model-level summary JSON is produced only after all five fold reports exist, with equal-fold mean and sample standard deviation and per-class aggregates. No extra baseline CSV, confidence plots, prediction images or prediction dumps are produced.
+
+## Experiment 03 — Deferred diagnostics
+
+After completing baseline training, explicitly run [Experiment 03](experiments/experiment_03_diagnostics/README.md) for validation-only threshold sweeps, PR and confidence plots, raw predictions and visual comparisons. It loads existing checkpoints and writes to a separate run root. It is never called by Experiment 02. No threshold selection on held-out subjects.
+
+## Historical experiment and verification
+
+The original [Experiment 01](experiments/experiment_01_baselines/README.md) uses data/raw/<slide>/patches and initial_annotations/instances_default.json, three classes and the original random seed-42 split. Its training and evaluation commands remain available only for reproducibility.
+
+The synthetic test suite and GitHub Actions cover source conversion, negative samples, rectangular augmentation, split parity, evaluator metrics, minimal output artifacts and five-fold aggregation. Real CUDA execution, RF-DETR native output integration and actual dataset preparation must be checked on the training server before launching full runs. If checkpoint writes fail, check df -h . and df -i . and filesystem quotas.
 
 ## References
 
-- [RT-DETRv2](https://arxiv.org/abs/2407.17140), [pretrained weights](https://huggingface.co/PekingU/rtdetr_v2_r18vd)
-- [RF-DETR](https://github.com/roboflow/rf-detr), [training reference](https://rfdetr.roboflow.com/latest/learn/train/training-parameters/)
+- [RT-DETRv2 paper](https://arxiv.org/abs/2407.17140)
+- [RF-DETR](https://github.com/roboflow/rf-detr) and [training reference](https://rfdetr.roboflow.com/latest/learn/train/training-parameters/)
 - [D-DISH YOLO11 comparison code](https://github.com/parv-sr/ddish-yolo11)
