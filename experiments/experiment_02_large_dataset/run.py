@@ -14,6 +14,7 @@ import yaml
 
 from src.data.nuclei import CLASS_NAMES, FOLD_NAMES, prepare_nuclei
 from src.run_metadata import find_run_info
+from src.training.acceleration import OPTIONS, performance_options
 
 
 MODELS = ("rtdetrv2_s", "rfdetr_small")
@@ -44,6 +45,12 @@ def parse_args(argv=None):
     parser.add_argument("--conf", type=float, default=0.001)
     parser.add_argument("--fixed-conf", type=float, default=0.25)
     parser.add_argument("--max-det", type=int, default=300)
+    parser.add_argument("--imgsz", type=int, help="RT-DETR square input size; default native 640")
+    for option in OPTIONS:
+        parser.add_argument("--" + option.replace("_", "-"), action="store_true")
+    parser.add_argument("--benchmark-steps", type=int, default=0,
+                        help="Timed optimizer steps after warmup; no run artifacts")
+    parser.add_argument("--warmup-steps", type=int, default=10)
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--smoke-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -52,7 +59,17 @@ def parse_args(argv=None):
     args.folds = tuple(args.folds or ([args.held_out] if args.held_out else FOLD_NAMES))
     if len(set(args.folds)) != len(args.folds):
         parser.error("Duplicate folds")
-    if args.resume and (args.prepare_only or args.smoke_only):
+    if args.benchmark_steps < 0 or args.warmup_steps < 0:
+        parser.error("Benchmark step counts cannot be negative")
+    try:
+        options = performance_options(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.model != "rtdetrv2_s" and (options or args.benchmark_steps):
+        parser.error("Acceleration and benchmark flags currently support RT-DETRv2 only")
+    if args.benchmark_steps and (len(args.folds) != 1 or args.prepare_only or args.smoke_only):
+        parser.error("Benchmark requires exactly one --folds SUBJECT and no other mode")
+    if args.resume and (args.prepare_only or args.smoke_only or args.benchmark_steps):
         parser.error("--resume cannot be combined with preparation or smoke mode")
     if args.prepare_only and args.smoke_only:
         parser.error("Choose --prepare-only or --smoke-only, not both")
@@ -73,6 +90,9 @@ def config_for(args):
         if getattr(args, key) is not None:
             config[key] = getattr(args, key)
     config["class_names"] = list(CLASS_NAMES)
+    options = performance_options(args)
+    if options:
+        config["performance"] = options
     config["evaluation"] = {"minimum_ap_conf": args.conf, "fixed_prf1_conf": args.fixed_conf,
                             "max_det": args.max_det}
     if (config["epochs"] < 1 or config["batch_size"] < 1
@@ -119,11 +139,12 @@ def process_fold(fold, args, config):
     from src.training.common import save_run_info, set_seed
 
     run_dir = args.run_root / fold / args.model
-    if args.smoke_only:
+    if args.smoke_only or args.benchmark_steps:
         from src.training.rtdetrv2 import train
 
         set_seed(args.seed)
-        train(data_dir, run_dir, config, smoke_only=True, log_every=args.log_every)
+        train(data_dir, run_dir, config, smoke_only=args.smoke_only, log_every=args.log_every,
+              benchmark_steps=args.benchmark_steps, warmup_steps=args.warmup_steps)
         return
 
     rtdetr = args.model == "rtdetrv2_s"
@@ -232,7 +253,7 @@ def main(argv=None):
         from src.training.common import check_cuda
 
         check_cuda()
-    if not (args.prepare_only or args.smoke_only):
+    if not (args.prepare_only or args.smoke_only or args.benchmark_steps):
         # Do not silently mix protocols across separately launched folds.
         for fold in FOLD_NAMES:
             info = find_run_info(args.run_root / fold / args.model)
@@ -240,7 +261,7 @@ def main(argv=None):
                 check_protocol(info, config, args)
     for fold in args.folds:
         process_fold(fold, args, config)
-    if not (args.prepare_only or args.smoke_only or args.skip_eval):
+    if not (args.prepare_only or args.smoke_only or args.benchmark_steps or args.skip_eval):
         write_summary(args, config)
 
 
