@@ -5,11 +5,11 @@ than causal. A duplicate overlaps an already matched same-class GT at IoU>=.5.
 """
 import csv
 import json
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from src.evaluation.metrics import APAccumulator, pairwise_box_iou
 
