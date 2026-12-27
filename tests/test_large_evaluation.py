@@ -74,15 +74,6 @@ def test_prepared_evaluation_and_diagnostics(tmp_path, monkeypatch):
                  "f1_confidence"):
         assert (out / f"{name}.png").is_file()
     assert len(list((out / "predictions").glob("*.png"))) == 1
-    for name in ("prediction_errors.csv", "image_errors.csv", "image_counts.csv",
-                 "error_breakdown.csv", "error_summary.json", "count_summary.csv",
-                 "nms_sweep.csv", "nms_sweep.json", "nms_sweep.png",
-                 "best_validation_thresholds.json", "error_breakdown.png"):
-        assert (out / name).is_file()
-    assert (out / "galleries" / "most_false_positives").is_dir()
-    with (out / "nms_sweep.json").open() as file:
-        nms = json.load(file)
-    assert [r["nms_iou"] for r in nms] == [None, .3, .5, .7, .9]
     info.write_text(json.dumps({"model": "rtdetrv2_s", "manifest": {}}))
     with pytest.raises(ValueError, match="manifest"):
         module.evaluate("rtdetrv2_s", weights, raw, run / "bad", data_dir=data)

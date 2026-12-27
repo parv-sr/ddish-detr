@@ -1,6 +1,6 @@
 import numpy as np
 
-from src.evaluation.error_analysis import classify_predictions, nms_indices, summarize_counts
+from experiments.experiment_03_diagnostics.error_analysis import classify_predictions, nms_indices, summarize_counts
 
 
 def test_greedy_errors_and_misses():
