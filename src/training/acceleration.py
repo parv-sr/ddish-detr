@@ -42,7 +42,8 @@ def attention_kwargs(model_class, requested):
     if not getattr(model_class, "_supports_sdpa", False):
         raise RuntimeError("Installed Transformers RT-DETRv2 does not support SDPA; "
                            "omit --sdpa or use a compatible version")
-    return {"attn_implementation": "sdpa"}
+    # Do not propagate SDPA to the convolution-only ResNet backbone.
+    return {"attn_implementation": {"": "sdpa", "backbone_config": "eager"}}
 
 
 def configure_cuda(options):

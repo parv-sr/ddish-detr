@@ -75,7 +75,7 @@ def test_resolution_guards():
 def test_sdpa_feature_detection():
     assert attention_kwargs(SimpleNamespace(), False) == {}
     assert attention_kwargs(SimpleNamespace(_supports_sdpa=True), True) == {
-        "attn_implementation": "sdpa",
+        "attn_implementation": {"": "sdpa", "backbone_config": "eager"},
     }
     with pytest.raises(RuntimeError, match="does not support SDPA"):
         attention_kwargs(SimpleNamespace(_supports_sdpa=False), True)

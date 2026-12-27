@@ -14,7 +14,7 @@ The COCO exports and five subject partitions are unchanged.
 | --channels-last | Channels-last model and input tensors; contiguous best-weight serialization. |
 | --cudnn-benchmark | cuDNN convolution algorithm tuning. |
 | --tf32 | High FP32 matmul precision and cuDNN TF32. |
-| --sdpa | Explicit SDPA self-attention if supported by installed RT-DETRv2; otherwise fail clearly. Does not replace deformable attention. |
+| --sdpa | Explicit SDPA self-attention if supported by installed RT-DETRv2, with eager retained for its convolution-only ResNet backbone. Does not replace deformable attention. |
 | --cache-ram | Cache native decoded RGB bytes per training/validation dataset; preserve random augmentation and original processor semantics. |
 | --benchmark-steps N | Single-fold timed training steps after warmup; no checkpoints, history, evaluation or run metadata. |
 | --warmup-steps N | Warmup optimizer steps before timed benchmark (default 10). |

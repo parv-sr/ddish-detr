@@ -31,8 +31,11 @@ def load_pretrained(class_names: tuple[str, ...] = SIGNAL_NAMES,
         raise RuntimeError("RT-DETRv2 classification head did not adapt to requested classes")
 
     configure_resolution(processor, model.config, imgsz)
-    if sdpa and model.config._attn_implementation != "sdpa":
-        raise RuntimeError("Requested SDPA was not selected by the model")
+    if sdpa:
+        if model.config._attn_implementation != "sdpa":
+            raise RuntimeError("Requested SDPA was not selected by the detector")
+        if model.config.backbone_config._attn_implementation != "eager":
+            raise RuntimeError("RT-DETRv2 ResNet backbone must retain eager implementation")
     return processor, model
 
 

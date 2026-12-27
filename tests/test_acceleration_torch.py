@@ -70,3 +70,39 @@ def test_channels_last_serialization():
     assert state["weight"].is_contiguous()
     torch.testing.assert_close(state["weight"], model.weight)
     assert model.weight.is_contiguous(memory_format=torch.channels_last)
+
+
+def test_sdpa_nested_resnet_checkpoint_load(tmp_path):
+    """Exercise actual model construction and checkpoint loading."""
+    from transformers import RTDetrV2Config, RTDetrV2ForObjectDetection
+
+    from src.models.rtdetrv2 import load_pretrained
+
+    if not getattr(RTDetrV2ForObjectDetection, "_supports_sdpa", False):
+        pytest.skip("Installed Transformers has no RT-DETRv2 SDPA backend")
+    classes = ("Black", "Pink", "Fusion", "Cluster3")
+    config = RTDetrV2Config(
+        backbone_config={
+            "model_type": "rt_detr_resnet",
+            "num_channels": 3, "embedding_size": 64,
+            "hidden_sizes": [64, 128, 256, 512],
+            "depths": [2, 2, 2, 2], "layer_type": "basic",
+            "out_indices": [2, 3, 4],
+        },
+        encoder_in_channels=[128, 256, 512],
+        decoder_layers=1,
+        id2label=dict(enumerate(classes)),
+        label2id={name: i for i, name in enumerate(classes)},
+    )
+    config._attn_implementation = "eager"
+    original = RTDetrV2ForObjectDetection(config)
+    checkpoint = tmp_path / "checkpoint"
+    original.save_pretrained(checkpoint)
+    RTDetrImageProcessor().save_pretrained(checkpoint)
+    del original
+
+    processor, model = load_pretrained(classes, str(checkpoint), imgsz=256, sdpa=True)
+    assert dict(processor.size) == {"height": 256, "width": 256}
+    assert model.config._attn_implementation == "sdpa"
+    assert model.config.backbone_config._attn_implementation == "eager"
+    assert model.model.backbone.model.config._attn_implementation == "eager"
