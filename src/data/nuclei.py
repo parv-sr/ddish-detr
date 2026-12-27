@@ -203,7 +203,10 @@ def prepare_nuclei(raw_root: str | Path, output_dir: str | Path, held_out: str,
                 raise ValueError(f"Incomplete generated image set: {folder}")
             # Guard generated COCO metadata as well as source membership.
             from src.data.exported import read_exported
-            read_exported(output, name, expected_records=items)
+            _, exported = read_exported(output, name, expected_records=items)
+            for actual, source in zip(exported, items, strict=True):
+                if actual["path"].read_bytes() != source["path"].read_bytes():
+                    raise ValueError(f"Changed exported image: {actual['relative_path']}")
         return manifest
 
     output.parent.mkdir(parents=True, exist_ok=True)

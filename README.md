@@ -2,6 +2,17 @@
 
 Reproducible detection-only Transformer baselines for **D-DISH breast-cancer microscopy**. We fine-tune official COCO-pretrained **RT-DETRv2-R18** (PekingU) and **RF-DETR Small** (Roboflow) to localize three gene-signal categories. No model architecture changes are made in Experiment 01.
 
+## Current workflow: Experiment 02 (15,579 nucleus crops)
+
+All new experiments use the subject-organized YOLO dataset at
+`data/YOLO_TRAIN_DATA/<subject>/{images,labels,data.yaml}`.
+Do not modify or commit source images/labels. The legacy 900-patch
+Experiment 01 instructions below remain solely for historical reproducibility.
+
+See [Experiment 02](experiments/experiment_02_large_dataset/README.md) for
+four-class mapping, deterministic subject-held-out splits, server commands,
+and validation-only confidence diagnostics.
+
 ## Models
 
 | Baseline | Pretraining | Training implementation | Native resolution |

@@ -46,6 +46,8 @@ def evaluate(model_name: str, weights: str | Path, raw_root: str | Path,
 
     if eval_split not in ("valid", "test"):
         raise ValueError("Select valid or test for evaluation")
+    if diagnostics and conf > 0.05:
+        raise ValueError("Diagnostics require minimum AP confidence <= 0.05")
     if diagnostics and eval_split != "valid":
         raise ValueError("Threshold diagnostics are validation-only; do not tune on test")
     if visualize < 0:
@@ -61,15 +63,14 @@ def evaluate(model_name: str, weights: str | Path, raw_root: str | Path,
         manifest = {"split": "random", "seed": 42, "classes": list(SIGNAL_NAMES)}
     else:
         manifest, validation = read_exported(data_dir, eval_split)
-        # For native RF-DETR checkpoints, verify the training run's class
-        # mapping whenever run metadata is available (required for new data).
+        # The training manifest binds the checkpoint to an independent split.
         run_info = weights.parent / "run.json"
-        if model_name == "rfdetr_small" and manifest.get("dataset"):
+        if manifest.get("dataset"):
             if not run_info.is_file():
-                raise FileNotFoundError(f"RF-DETR class mapping requires {run_info}")
+                raise FileNotFoundError(f"Checkpoint provenance requires {run_info}")
             saved = json.loads(run_info.read_text(encoding="utf-8"))
-            if saved["manifest"]["classes"] != manifest["classes"]:
-                raise ValueError("RF-DETR checkpoint class mapping does not match dataset")
+            if saved["model"] != model_name or saved["manifest"] != manifest:
+                raise ValueError("Checkpoint training manifest does not match dataset")
 
     class_names = tuple(manifest["classes"])
     run_prediction = _predictions(model_name, weights, class_names)
