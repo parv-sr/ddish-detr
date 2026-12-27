@@ -7,13 +7,15 @@ import torch
 from PIL import Image
 
 from src.data.records import SIGNAL_NAMES
+from src.training.acceleration import attention_kwargs, configure_resolution
 
 
 MODEL_ID = "PekingU/rtdetr_v2_r18vd"
 
 
 def load_pretrained(class_names: tuple[str, ...] = SIGNAL_NAMES,
-                    pretrained: str = MODEL_ID):
+                    pretrained: str = MODEL_ID, *, imgsz: int | None = None,
+                    sdpa: bool = False):
     from transformers import RTDetrV2ForObjectDetection, RTDetrImageProcessor
 
     processor = RTDetrImageProcessor.from_pretrained(pretrained)
@@ -22,11 +24,15 @@ def load_pretrained(class_names: tuple[str, ...] = SIGNAL_NAMES,
         id2label={i: name for i, name in enumerate(class_names)},
         label2id={name: i for i, name in enumerate(class_names)},
         ignore_mismatched_sizes=True,
+        **attention_kwargs(RTDetrV2ForObjectDetection, sdpa),
     )
 
     if model.config.num_labels != len(class_names):
         raise RuntimeError("RT-DETRv2 classification head did not adapt to requested classes")
 
+    configure_resolution(processor, model.config, imgsz)
+    if sdpa and model.config._attn_implementation != "sdpa":
+        raise RuntimeError("Requested SDPA was not selected by the model")
     return processor, model
 
 

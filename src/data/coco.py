@@ -9,10 +9,12 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from src.data.augment import orient
+from src.data.image_cache import DecodedImageCache
 
 
 class CocoDataset(Dataset):
-    def __init__(self, folder: str | Path, processor, augment: bool = False) -> None:
+    def __init__(self, folder: str | Path, processor, augment: bool = False,
+                 cache_ram: bool = False) -> None:
         self.folder = Path(folder)
         self.processor = processor
         self.augment = augment
@@ -22,6 +24,8 @@ class CocoDataset(Dataset):
         )
 
         self.images = coco["images"]
+        self.cache = (DecodedImageCache(self.folder / item["file_name"] for item in self.images)
+                      if cache_ram else None)
         self.by_image = defaultdict(list)
 
         for ann in coco["annotations"]:
@@ -34,8 +38,11 @@ class CocoDataset(Dataset):
         item = self.images[index]
         path = self.folder / item["file_name"]
 
-        with Image.open(path) as file:
-            image = file.convert("RGB")
+        if self.cache is not None:
+            image = self.cache.image(index)
+        else:
+            with Image.open(path) as file:
+                image = file.convert("RGB")
 
         annotations = self.by_image[item["id"]]
 

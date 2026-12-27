@@ -1,6 +1,9 @@
 """Fine-tune COCO-pretrained RT-DETRv2 with Hugging Face's detection loss."""
 
 import csv
+import math
+import sys
+from itertools import islice
 import shutil
 import time
 from pathlib import Path
@@ -11,24 +14,34 @@ from torch.utils.data import DataLoader
 from src.data.coco import CocoDataset, collate_coco
 from src.data.records import SIGNAL_NAMES
 from src.models.rtdetrv2 import MODEL_ID, load_pretrained
+from src.training.acceleration import configure_cuda, contiguous_state_dict
 from src.training.epoch_log import (
     HISTORY_FIELDS, epoch_header, epoch_line, estimate, load_history,
 )
 
 
-def _loader(folder: Path, processor, batch_size: int, workers: int, augment: bool):
+def _loader(folder: Path, processor, batch_size: int, workers: int, augment: bool,
+            cache_ram: bool = False):
+    if cache_ram and workers and sys.platform != "linux":
+        raise RuntimeError("Shared RAM cache with workers requires Linux; use --workers 0")
+    dataset = CocoDataset(folder, processor, augment=augment, cache_ram=cache_ram)
+    if dataset.cache is not None:
+        print(f"RAM cache {folder.name}: {len(dataset)} decoded crops, "
+              f"{dataset.cache.nbytes / 2**20:.1f} MiB", flush=True)
     return DataLoader(
-        CocoDataset(folder, processor, augment=augment),
+        dataset,
         batch_size=batch_size,
         shuffle=augment,
         num_workers=workers,
         collate_fn=collate_coco,
         pin_memory=True,
         persistent_workers=workers > 0,
+        multiprocessing_context="fork" if cache_ram and workers else None,
     )
 
 
-def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0) -> float:
+def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0,
+           channels_last: bool = False) -> float:
     training = optimizer is not None
     model.train(training)
     total = 0.0
@@ -36,7 +49,10 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0) -> floa
     started = time.perf_counter()
 
     for batch_number, batch in enumerate(loader, start=1):
-        pixels = batch["pixel_values"].to(device, non_blocking=True)
+        pixels = batch["pixel_values"].to(
+            device, non_blocking=True,
+            memory_format=torch.channels_last if channels_last else torch.preserve_format,
+        )
         labels = [
             {name: value.to(device) if isinstance(value, torch.Tensor) else value
              for name, value in item.items()}
@@ -48,7 +64,9 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0) -> floa
                 result = model(pixel_values=pixels, labels=labels)
                 loss = result.loss
 
-            if not torch.isfinite(loss).item():
+            # One scalar synchronization, rather than a second .item() after backward.
+            batch_loss = loss.detach().float().item()
+            if not math.isfinite(batch_loss):
                 raise RuntimeError("Non-finite RT-DETRv2 loss")
 
             if training:
@@ -59,7 +77,6 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0) -> floa
                 scaler.step(optimizer)
                 scaler.update()
 
-        batch_loss = loss.detach().float().item()
         total += batch_loss * pixels.shape[0]
         images_seen += pixels.shape[0]
 
@@ -77,6 +94,8 @@ def _epoch(model, loader, optimizer, scaler, device, log_every: int = 0) -> floa
                 flush=True,
             )
 
+    if not images_seen:
+        raise RuntimeError("Empty RT-DETR loader")
     return total / images_seen
 
 
@@ -109,18 +128,32 @@ def _save_last(path: Path, model, optimizer, scheduler, scaler, epoch: int,
 
 def train(data_dir: Path, run_dir: Path, config: dict,
           resume: bool = False, smoke_only: bool = False,
-          log_every: int = 0) -> Path | None:
+          log_every: int = 0, benchmark_steps: int = 0,
+          warmup_steps: int = 10) -> Path | None:
     if log_every < 0:
         raise ValueError("log_every must be nonnegative")
 
+    if benchmark_steps < 0 or warmup_steps < 0 or (benchmark_steps and (resume or smoke_only)):
+        raise ValueError("Invalid benchmark configuration")
+    options = config.get("performance", {})
+    channels_last = options.get("channels_last", False)
+    cache_ram = options.get("cache_ram", False)
+    configure_cuda(options)
     device = torch.device("cuda")
     processor, model = load_pretrained(
-        tuple(config.get("class_names", SIGNAL_NAMES)), config.get("pretrained", MODEL_ID)
+        tuple(config.get("class_names", SIGNAL_NAMES)), config.get("pretrained", MODEL_ID),
+        imgsz=options.get("imgsz"), sdpa=options.get("sdpa", False),
     )
     model.to(device)
+    if channels_last:
+        model.to(memory_format=torch.channels_last)
+    print(f"RT-DETRv2 processor size={processor.size} | "
+          f"attention={getattr(model.config, '_attn_implementation', None)} | "
+          f"performance={options}", flush=True)
 
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=float(config["lr"]), weight_decay=1e-4
+        model.parameters(), lr=float(config["lr"]), weight_decay=1e-4,
+        **({"fused": True} if options.get("fused_adamw") else {}),
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=int(config["epochs"]), eta_min=float(config["lr"]) * 0.1
@@ -128,15 +161,43 @@ def train(data_dir: Path, run_dir: Path, config: dict,
     scaler = torch.amp.GradScaler("cuda")
 
     train_loader = _loader(data_dir / "train", processor, int(config["batch_size"]),
-                           int(config["workers"]), augment=True)
+                           int(config["workers"]), augment=True, cache_ram=cache_ram)
     valid_loader = _loader(data_dir / "valid", processor, int(config["batch_size"]),
-                           int(config["workers"]), augment=False)
+                           int(config["workers"]), augment=False, cache_ram=cache_ram)
 
     if smoke_only:
+        torch.cuda.reset_peak_memory_stats(device)
         batch = next(iter(train_loader))
-        loss = _epoch(model, [batch], optimizer, scaler, device)
+        loss = _epoch(model, [batch], optimizer, scaler, device, channels_last=channels_last)
         print(f"RT-DETRv2 optimizer smoke step passed | batch={len(batch['pixel_values'])} | loss={loss:.4f}")
-        print("CUDA peak allocated:", round(torch.cuda.max_memory_allocated() / 2**30, 2), "GiB")
+        with torch.no_grad():
+            val = _epoch(model, [next(iter(valid_loader))], None, scaler, device,
+                         channels_last=channels_last)
+        print(f"Validation smoke loss={val:.4f} | CUDA peak allocated="
+              f"{torch.cuda.max_memory_allocated(device) / 2**30:.2f} GiB", flush=True)
+        return None
+
+    if benchmark_steps:
+        batch_size = int(config["batch_size"])
+        if warmup_steps + benchmark_steps > len(train_loader.dataset) // batch_size:
+            raise ValueError("Benchmark needs enough full training batches")
+        iterator = iter(train_loader)
+        if warmup_steps:
+            _epoch(model, islice(iterator, warmup_steps), optimizer, scaler, device,
+                   channels_last=channels_last)
+        torch.cuda.synchronize(device)
+        torch.cuda.reset_peak_memory_stats(device)
+        started = time.perf_counter()
+        loss = _epoch(model, islice(iterator, benchmark_steps), optimizer, scaler, device,
+                      channels_last=channels_last)
+        torch.cuda.synchronize(device)
+        seconds = time.perf_counter() - started
+        images = benchmark_steps * batch_size
+        print(f"BENCHMARK | steps={benchmark_steps} | images={images} | "
+              f"time={seconds:.2f}s | {images / seconds:.2f} images/s | "
+              f"{seconds / benchmark_steps * 1000:.1f} ms/step | "
+              f"peak allocated={torch.cuda.max_memory_allocated(device) / 2**30:.2f} GiB | "
+              f"loss={loss:.4f}", flush=True)
         return None
 
     last = run_dir / "last.pt"
@@ -181,10 +242,12 @@ def train(data_dir: Path, run_dir: Path, config: dict,
     for epoch in range(start_epoch, epochs + 1):
         started = time.perf_counter()
         torch.cuda.reset_peak_memory_stats(device)
-        train_loss = _epoch(model, train_loader, optimizer, scaler, device, log_every)
+        train_loss = _epoch(model, train_loader, optimizer, scaler, device, log_every,
+                            channels_last=channels_last)
 
         with torch.no_grad():
-            val_loss = _epoch(model, valid_loader, None, scaler, device, log_every)
+            val_loss = _epoch(model, valid_loader, None, scaler, device, log_every,
+                              channels_last=channels_last)
 
         rate = scheduler.get_last_lr()[0]
         scheduler.step()
@@ -199,7 +262,11 @@ def train(data_dir: Path, run_dir: Path, config: dict,
         peak_gib = torch.cuda.max_memory_allocated(device) / 2**30
 
         if improved:
-            model.save_pretrained(str(best), safe_serialization=True)
+            # Safetensors requires contiguous tensors, including channels-last weights.
+            model.save_pretrained(
+                str(best), safe_serialization=True,
+                **({"state_dict": contiguous_state_dict(model)} if channels_last else {}),
+            )
             processor.save_pretrained(str(best))
 
         _save_last(last, model, optimizer, scheduler, scaler,
