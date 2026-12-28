@@ -14,10 +14,11 @@ from src.data.image_cache import DecodedImageCache
 
 class CocoDataset(Dataset):
     def __init__(self, folder: str | Path, processor, augment: bool = False,
-                 cache_ram: bool = False) -> None:
+                 cache_ram: bool = False, colour=None) -> None:
         self.folder = Path(folder)
         self.processor = processor
         self.augment = augment
+        self.colour = colour
 
         coco = json.loads(
             (self.folder / "_annotations.coco.json").read_text(encoding="utf-8")
@@ -50,6 +51,9 @@ class CocoDataset(Dataset):
             k = random.randrange(4)
             flip = bool(random.randrange(2))
             image, annotations = orient(image, annotations, k, flip)
+            if self.colour is not None:
+                from src.data.colour import colour_jitter
+                image = colour_jitter(image, self.colour)
 
         encoded = self.processor(
             images=image,
