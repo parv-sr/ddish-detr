@@ -76,7 +76,7 @@ def main(argv=None):
     elif a.resume or a.eval_only:
         raise FileNotFoundError(info)
     else:
-        save_run_info(run, "rtdetrv2_variant", config, manifest)
+        save_run_info(run, "rtdetrv2_variant", config, manifest, resume=False)
     best = run / "best"
     if not a.eval_only:
         best = train(data, run, config, resume=a.resume, log_every=a.log_every)
