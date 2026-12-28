@@ -7,3 +7,5 @@ DETR detection-only baselines, not unified segmentation. Native 256 resolution i
 python -m experiments.experiment_04_full_patches.run --model rtdetrv2_s --prepare-only
 ```
 Manifest: data/processed/experiment_04_full_patches/6888_HBCH/manifest.json. Run RT with --batch-size 32 --workers 4 and previously validated acceleration switches; RF with --batch-size 16 --grad-accum-steps 2 --workers 4, in its separate environment. Use --smoke-only for RT or --epochs 1 --skip-eval --run-root runs/full_patch_rf_smoke for RF. Full runs automatically evaluate best checkpoint on test unless --skip-eval. Output runs/experiment_04_full_patches/6888_HBCH/MODEL. RF native training uses its existing validation mAP selection; RT uses validation loss.
+
+The 6888_HBCH COCO export may repeat the field prefix (FIELD__FIELD_patch_...). The loader resolves only this exact pattern if the unmodified basename is missing. It requires unique image correspondence and complete coverage; no fuzzy matching, source renames or annotation edits. The manifest records the number of resolved prefixes.
