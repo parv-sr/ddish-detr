@@ -10,14 +10,13 @@ import yaml
 from .data import CLASS_NAMES
 from .prepare import prepare
 
-FOLD_NAMES = ("6888_HBCH",)
 from src.run_metadata import find_run_info
 from src.training.acceleration import OPTIONS, performance_options
 
 
+FOLD_NAMES = ("6888_HBCH",)
 MODELS = ("rtdetrv2_s", "rfdetr_small")
 CONFIG_DIR = Path(__file__).parents[1] / "experiment_02_large_dataset" / "configs"
-METRICS = ("precision", "recall", "f1", "ap50", "map50_95")
 
 
 def parse_args(argv=None):
