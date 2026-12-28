@@ -69,11 +69,19 @@ class CentreDelta(nn.Module):
 
 
 class Variant(nn.Module):
-    def __init__(self, detector, point):
+    def __init__(self, detector, point, heatmap=None):
         super().__init__()
         self.detector = detector
         self.config = detector.config
         self.point = point
+        self.heatmap = heatmap
+        if heatmap is not None:
+            if not point:
+                raise ValueError('Heatmap auxiliary supervision requires point mode')
+            from src.models.centre_heatmap import CentreHeatmap
+            stride = heatmap['stride']
+            self.heatmap_level = list(self.config.feat_strides).index(stride)
+            self.heatmap_head = CentreHeatmap(self.config.encoder_hidden_dim, stride)
         if point:
             detector.model.enc_bbox_head = CentreDelta(detector.model.enc_bbox_head)
             detector.bbox_embed = nn.ModuleList([CentreDelta(h) for h in detector.bbox_embed])
@@ -91,6 +99,14 @@ class Variant(nn.Module):
                       for i in range(logits.shape[1])]
             enc = point_set_loss(out.enc_topk_logits, out.enc_topk_bboxes[..., :2], labels)
             loss = sum(losses) + enc
+            if self.heatmap is not None:
+                from src.models.centre_heatmap import centre_targets, heatmap_loss
+                feature = out.encoder_last_hidden_state[self.heatmap_level]
+                dense = self.heatmap_head(feature)
+                if dense.shape[-2:] != pixel_values.shape[-2:]:
+                    raise RuntimeError('Heatmap and input spatial dimensions differ')
+                target = centre_targets(labels, *dense.shape[-2:], dense.device, self.heatmap['sigma'])
+                loss = loss + self.heatmap['weight'] * heatmap_loss(dense, target)
         return SimpleNamespace(loss=loss, logits=logits[:, -1], points=points[:, -1])
 
     def save_pretrained(self, path, safe_serialization=True, state_dict=None):
@@ -98,7 +114,7 @@ class Variant(nn.Module):
         path.mkdir(parents=True, exist_ok=True)
         self.config.save_pretrained(path)
         torch.save(state_dict if state_dict is not None else self.state_dict(), path / "variant.pt")
-        (path / "variant.json").write_text(json.dumps({"point": self.point}))
+        (path / "variant.json").write_text(json.dumps({"point": self.point, "heatmap": self.heatmap}))
 
 
 def expand_p2(config):
@@ -145,7 +161,7 @@ def transfer_p2(old, new):
 
 
 def build_variant(class_names, pretrained=MODEL_ID, *, imgsz=256, sdpa=False,
-                  p2=False, point=False):
+                  p2=False, point=False, heatmap=None):
     from transformers import RTDetrV2ForObjectDetection
 
     processor, base = load_pretrained(tuple(class_names), pretrained, imgsz=imgsz, sdpa=sdpa)
@@ -160,7 +176,7 @@ def build_variant(class_names, pretrained=MODEL_ID, *, imgsz=256, sdpa=False,
         detector.config.num_denoising = 0
         if hasattr(detector.model, "denoising_class_embed"):
             del detector.model.denoising_class_embed
-    return processor, Variant(detector, point)
+    return processor, Variant(detector, point, heatmap)
 
 
 def load_variant(path, device):
@@ -168,14 +184,28 @@ def load_variant(path, device):
 
     path = Path(path)
     config = RTDetrV2Config.from_pretrained(path)
-    point = json.loads((path / "variant.json").read_text())["point"]
-    model = Variant(RTDetrV2ForObjectDetection(config), point)
+    meta = json.loads((path / "variant.json").read_text())
+    model = Variant(RTDetrV2ForObjectDetection(config), meta["point"], meta.get("heatmap"))
     model.load_state_dict(torch.load(path / "variant.pt", map_location="cpu", weights_only=True))
     return RTDetrImageProcessor.from_pretrained(path), model.to(device).eval()
 
 
+def select_point_predictions(logits, points, exclusive=False, max_det=300):
+    """Keep old flattened scores by default; optional one winning class per query."""
+    probs = logits.float().sigmoid()
+    if exclusive:
+        scores, labels = probs.max(dim=-1)
+        scores, query = scores.topk(min(max_det, scores.numel()))
+        labels = labels[query]
+    else:
+        scores, idx = probs.flatten().topk(min(max_det, probs.numel()))
+        labels = idx % probs.shape[-1]
+        query = idx // probs.shape[-1]
+    return points[query].float(), scores, labels
+
+
 @torch.inference_mode()
-def predict_variant(model, processor, path, device):
+def predict_variant(model, processor, path, device, exclusive=False):
     from PIL import Image
 
     with Image.open(path) as file:
@@ -186,10 +216,6 @@ def predict_variant(model, processor, path, device):
         rows = processor.post_process_object_detection(
             out, threshold=.001, target_sizes=torch.tensor([[image.height, image.width]], device=device))[0]
         return tuple(rows[k].cpu().numpy() for k in ("boxes", "scores", "labels"))
-    # Same flattened query/class top-K semantics as native sigmoid inference.
-    probs = out.logits[0].float().sigmoid()
-    scores, idx = probs.flatten().topk(min(300, probs.numel()))
-    labels = idx % probs.shape[-1]
-    query = idx // probs.shape[-1]
-    points = out.points[0, query].float() * torch.tensor([image.width, image.height], device=device)
+    points, scores, labels = select_point_predictions(out.logits[0], out.points[0], exclusive)
+    points = points * torch.tensor([image.width, image.height], device=device)
     return points.cpu().numpy(), scores.cpu().numpy(), labels.cpu().numpy()
