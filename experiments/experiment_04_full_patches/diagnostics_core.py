@@ -13,8 +13,8 @@ MIN_CONF = .001
 MAX_DET = 300
 
 
-def arrays(boxes, scores, labels):
-    boxes = np.asarray(boxes, dtype=float).reshape(-1, 4)
+def arrays(boxes, scores, labels, point=False):
+    boxes = np.asarray(boxes, dtype=float).reshape(-1, 2 if point else 4)
     scores = np.asarray(scores, dtype=float).reshape(-1)
     labels = np.asarray(labels, dtype=int).reshape(-1)
     if not (len(boxes) == len(scores) == len(labels)):
@@ -24,8 +24,8 @@ def arrays(boxes, scores, labels):
     if np.any((labels < 0) | (labels >= len(CLASS_NAMES))):
         raise ValueError("Unexpected signal class")
     boxes = boxes.clip(0, 256)
-    keep = np.flatnonzero((scores >= MIN_CONF) &
-                          (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1]))
+    valid = np.ones(len(boxes), dtype=bool) if point else ((boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1]))
+    keep = np.flatnonzero((scores >= MIN_CONF) & valid)
     keep = keep[np.argsort(-scores[keep], kind="stable")][:MAX_DET]
     return boxes[keep], scores[keep], labels[keep]
 
@@ -90,7 +90,7 @@ def dimensions(boxes):
             "height_p10_p50_p90": q(wh[:, 1]), "area_p10_p50_p90": q(wh.prod(axis=1))}
 
 
-def overlay(path, pred, scores, labels, gt, gt_labels, output):
+def overlay(path, pred, scores, labels, gt, gt_labels, output, point=False):
     colors = ("#00e5ff", "#ff40a0", "#ffb000")
     with Image.open(path) as source:
         original = source.convert("RGB").resize((768, 768), Image.Resampling.NEAREST)
@@ -105,22 +105,25 @@ def overlay(path, pred, scores, labels, gt, gt_labels, output):
         else:
             boxes, classes = [], []
         for box, cls in zip(boxes, classes):
-            draw.rectangle(tuple(float(v)*3 for v in box), outline=colors[int(cls)], width=2)
-            cx, cy = (np.asarray(box[:2]) + np.asarray(box[2:])) * 1.5
+            if panel == 2 and point:
+                cx, cy = np.asarray(box) * 3
+            else:
+                draw.rectangle(tuple(float(v)*3 for v in box), outline=colors[int(cls)], width=2)
+                cx, cy = (np.asarray(box[:2]) + np.asarray(box[2:])) * 1.5
             draw.ellipse((cx-2, cy-2, cx+2, cy+2), fill=colors[int(cls)])
         canvas.paste(im, (panel*768, 40))
         ImageDraw.Draw(canvas).text((panel*768+8, 8), title+" | cyan=Black, magenta=Pink, orange=Fusion", fill="black")
     canvas.save(output)
 
 
-def diagnose(records, predict, output, visualize=12):
+def diagnose(records, predict, output, visualize=12, point=False):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     gallery = output / "overlays"
     if visualize:
         gallery.mkdir(exist_ok=True)
     chosen = set(np.linspace(0, len(records)-1, min(visualize, len(records)), dtype=int)) if visualize else set()
-    specs = [(f"iou_{v:g}", v, False) for v in IOU_THRESHOLDS]
+    specs = [] if point else [(f"iou_{v:g}", v, False) for v in IOU_THRESHOLDS]
     specs += [(f"centre_{v:g}px", v, True) for v in DIST_THRESHOLDS]
     keys = list(CLASS_NAMES) + ["class_agnostic"]
     accum = {name: {key: [[], [], 0] for key in keys} for name, _, _ in specs}
@@ -129,11 +132,15 @@ def diagnose(records, predict, output, visualize=12):
     counts = []
     with (output / "predictions.jsonl").open("w", encoding="utf-8") as out:
         for index, record in enumerate(records):
-            pred, scores, labels = arrays(*predict(record["path"]))
+            pred, scores, labels = arrays(*predict(record["path"]), point=point)
             gt = np.asarray([a["bbox"] for a in record["annotations"]], dtype=float).reshape(-1, 4)
             gt[:, 2:] += gt[:, :2]
             gt_labels = np.asarray([a["category_id"] for a in record["annotations"]], dtype=int)
-            iou, dist = geometry(pred, gt)
+            if point:
+                iou = None
+                dist = np.linalg.norm(pred[:, None, :] - ((gt[:, :2]+gt[:, 2:])/2)[None, :, :], axis=-1)
+            else:
+                iou, dist = geometry(pred, gt)
             fixed = scores >= FIXED_CONF
             counts.append({"image": record["relative_path"], "gt": len(gt), "pred": int(fixed.sum())})
             for ci, key in enumerate(keys):
@@ -142,7 +149,8 @@ def diagnose(records, predict, output, visualize=12):
                 if ci < 3:
                     sizes[key]["gt"].append(gt[gi, 2:]-gt[gi, :2])
                     ii = pi[fixed[pi]]
-                    sizes[key]["pred"].append(pred[ii, 2:]-pred[ii, :2])
+                    if not point:
+                        sizes[key]["pred"].append(pred[ii, 2:]-pred[ii, :2])
                     if len(ii) and len(gi):
                         nearest[key].extend(dist[np.ix_(ii, gi)].min(axis=1).tolist())
                 for name, threshold, distance in specs:
@@ -153,10 +161,10 @@ def diagnose(records, predict, output, visualize=12):
                     acc[1].append(flags)
                     acc[2] += len(gi)
             out.write(json.dumps({"image": record["relative_path"], "gt_boxes_xyxy": gt.tolist(),
-                                  "gt_classes": gt_labels.tolist(), "pred_boxes_xyxy": pred.tolist(),
+                                  "gt_classes": gt_labels.tolist(), ("pred_points_xy" if point else "pred_boxes_xyxy"): pred.tolist(),
                                   "scores": scores.tolist(), "classes": labels.tolist()})+"\n")
             if index in chosen:
-                overlay(record["path"], pred, scores, labels, gt, gt_labels, gallery / f"{index:04d}.png")
+                overlay(record["path"], pred, scores, labels, gt, gt_labels, gallery / f"{index:04d}.png", point=point)
             if (index+1) % 30 == 0 or index+1 == len(records):
                 print(f"Evaluated {index+1}/{len(records)}", flush=True)
     results = {}
@@ -169,7 +177,8 @@ def diagnose(records, predict, output, visualize=12):
     error = np.array([r["pred"]-r["gt"] for r in counts], dtype=float)
     report = {"images": len(records), "minimum_ap_conf": MIN_CONF, "fixed_conf": FIXED_CONF,
               "matching": results,
-              "box_sizes": {k: {t: dimensions(v) for t, v in group.items()} for k, group in sizes.items()},
+              "prediction_type": "point" if point else "box",
+              "box_sizes": {k: {t: dimensions(v) for t, v in group.items() if not point or t == "gt"} for k, group in sizes.items()},
               "nearest_same_class_gt_centre_px": {k: [float(x) for x in np.percentile(v,[10,50,90])] if v else None for k,v in nearest.items()},
               "count_mae": float(np.abs(error).mean()), "count_bias": float(error.mean())}
     (output/"metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

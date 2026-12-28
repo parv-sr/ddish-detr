@@ -21,10 +21,10 @@ from src.training.epoch_log import (
 
 
 def _loader(folder: Path, processor, batch_size: int, workers: int, augment: bool,
-            cache_ram: bool = False):
+            cache_ram: bool = False, colour=None):
     if cache_ram and workers and sys.platform != "linux":
         raise RuntimeError("Shared RAM cache with workers requires Linux; use --workers 0")
-    dataset = CocoDataset(folder, processor, augment=augment, cache_ram=cache_ram)
+    dataset = CocoDataset(folder, processor, augment=augment, cache_ram=cache_ram, colour=colour)
     if dataset.cache is not None:
         print(f"RAM cache {folder.name}: {len(dataset)} decoded crops, "
               f"{dataset.cache.nbytes / 2**20:.1f} MiB", flush=True)
@@ -140,10 +140,18 @@ def train(data_dir: Path, run_dir: Path, config: dict,
     cache_ram = options.get("cache_ram", False)
     configure_cuda(options)
     device = torch.device("cuda")
-    processor, model = load_pretrained(
-        tuple(config.get("class_names", SIGNAL_NAMES)), config.get("pretrained", MODEL_ID),
-        imgsz=options.get("imgsz"), sdpa=options.get("sdpa", False),
-    )
+    variant = config.get("variant")
+    if variant is not None:
+        from src.models.point_rtdetr import build_variant
+        processor, model = build_variant(
+            config.get("class_names", SIGNAL_NAMES), config.get("pretrained", MODEL_ID),
+            imgsz=options.get("imgsz", 256), sdpa=options.get("sdpa", False), **variant,
+        )
+    else:
+        processor, model = load_pretrained(
+            tuple(config.get("class_names", SIGNAL_NAMES)), config.get("pretrained", MODEL_ID),
+            imgsz=options.get("imgsz"), sdpa=options.get("sdpa", False),
+        )
     model.to(device)
     if channels_last:
         model.to(memory_format=torch.channels_last)
@@ -161,7 +169,7 @@ def train(data_dir: Path, run_dir: Path, config: dict,
     scaler = torch.amp.GradScaler("cuda")
 
     train_loader = _loader(data_dir / "train", processor, int(config["batch_size"]),
-                           int(config["workers"]), augment=True, cache_ram=cache_ram)
+                           int(config["workers"]), augment=True, cache_ram=cache_ram, colour=config.get("colour"))
     valid_loader = _loader(data_dir / "valid", processor, int(config["batch_size"]),
                            int(config["workers"]), augment=False, cache_ram=cache_ram)
 
