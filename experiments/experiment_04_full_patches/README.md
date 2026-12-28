@@ -1,0 +1,9 @@
+# Full-patch cross-site baseline
+
+Fixed native RGB 256x256 patch input; seed 42. Train 503610SL-SNG, 503674SL-SNG, 503763SL-SNG (900); validation 503776_SNG (300); test 6888_HBCH (242). 502459_HBCH is reserved and never read. All source files remain untouched. COCO category IDs are resolved by names, not numeric values. Four signal classes (black, pink, Fusion, cluster3); omit exclude and cluster6/12, as in the previous four-class protocol. Unknown categories, mismatched image membership, invalid masks and cross-split identical files fail closed. Bounding boxes crossing the image boundary are clipped and counted. The identical data.py in both repositories emits a host-independent manifest with source hashes. Use --reference-manifest to compare copies. Audit output includes source categories, counts and maximum objects per patch. Fixed confidence .25, AP floor .001, max detections 300; dense patches beyond the cap are reported. No test tuning. Historical experiments unchanged.
+
+DETR detection-only baselines, not unified segmentation. Native 256 resolution is enforced for RT-DETR and RF-DETR (RF uses existing fixed-resolution training options). Native RF uses the validation set as its internal test alias, never the held-out HBCH data. Prepare:
+```bash
+python -m experiments.experiment_04_full_patches.run --model rtdetrv2_s --prepare-only
+```
+Manifest: data/processed/experiment_04_full_patches/6888_HBCH/manifest.json. Run RT with --batch-size 32 --workers 4 and previously validated acceleration switches; RF with --batch-size 16 --grad-accum-steps 2 --workers 4, in its separate environment. Use --smoke-only for RT or --epochs 1 --skip-eval --run-root runs/full_patch_rf_smoke for RF. Full runs automatically evaluate best checkpoint on test unless --skip-eval. Output runs/experiment_04_full_patches/6888_HBCH/MODEL. RF native training uses its existing validation mAP selection; RT uses validation loss.
