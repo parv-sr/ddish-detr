@@ -33,3 +33,38 @@ class VariantTests(unittest.TestCase):
         self.assertTrue(torch.allclose(loss, point_set_loss(logits, points, labels)))
         loss.backward()
         self.assertTrue(torch.isfinite(logits.grad).all())
+
+    def test_dense_heatmap(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("Optional torch dependency missing")
+        from src.models.centre_heatmap import CentreHeatmap, centre_targets, heatmap_loss
+        labels = [{"boxes": torch.tensor([[.25, .5, .1, .2], [.25, .5, .2, .1]])},
+                  {"boxes": torch.empty((0, 4))}]
+        target = centre_targets(labels, 32, 32, torch.device("cpu"))
+        self.assertEqual(target[0, 0, 16, 8].item(), 1.)
+        self.assertEqual(target.eq(1).sum().item(), 1)
+        self.assertEqual(target[1].sum().item(), 0.)
+        head = CentreHeatmap(16, 4)
+        feature = torch.randn(2, 16, 8, 8, requires_grad=True)
+        logits = head(feature)
+        self.assertEqual(logits.shape, target.shape)
+        loss = heatmap_loss(logits, target)
+        loss.backward()
+        self.assertTrue(torch.isfinite(feature.grad).all())
+        self.assertGreater(feature.grad.abs().sum().item(), 0.)
+
+    def test_exclusive_query(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("Optional torch dependency missing")
+        from src.models.point_rtdetr import select_point_predictions
+        logits = torch.tensor([[4., 3., 5.], [-2., 2., -3.]])
+        points = torch.tensor([[.1, .2], [.3, .4]])
+        old_points, _, _ = select_point_predictions(logits, points, False, 3)
+        self.assertEqual(old_points.unique(dim=0).shape[0], 1)
+        new_points, _, labels = select_point_predictions(logits, points, True, 3)
+        self.assertEqual(new_points.unique(dim=0).shape[0], 2)
+        self.assertEqual(labels.tolist(), [2, 1])
