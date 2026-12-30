@@ -44,6 +44,9 @@ def test_metrics_only_diagnostics(tmp_path, monkeypatch):
                 "annotations": [{"bbox": [10, 10, 4, 4], "category_id": 0}]}]
     def predict(path):
         return np.array([[10, 10, 14, 14]]), np.array([.9]), np.array([0])
-    result = diagnose(records, predict, output=None)
+    result = diagnose(records, predict, output=None, count_metrics=False)
+    assert "count_mae" not in result and "count_bias" not in result
     assert result["matching"]["centre_3px"]["HER2 (black)"]["tp"] == 1
+    legacy = diagnose(records, predict, output=None)
+    assert legacy["count_mae"] == 0 and legacy["count_bias"] == 0
     assert not list(tmp_path.iterdir())

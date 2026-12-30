@@ -48,7 +48,7 @@ def evaluate_both(raw_root, data_dir, weights, run_dir, manifest):
                 return boxes, scores, labels
 
             print(f"{split} | {geometry}", flush=True)
-            metrics = diagnose(records, predict_and_accumulate, output=None, visualize=0)
+            metrics = diagnose(records, predict_and_accumulate, output=None, visualize=0, count_metrics=False)
             metrics["signal_detection"] = accumulator.summarize()
             rows[geometry] = metrics
         report["splits"][split] = rows

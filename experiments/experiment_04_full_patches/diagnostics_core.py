@@ -117,7 +117,7 @@ def overlay(path, pred, scores, labels, gt, gt_labels, output, point=False):
     canvas.save(output)
 
 
-def diagnose(records, predict, output=None, visualize=12, point=False):
+def diagnose(records, predict, output=None, visualize=12, point=False, *, count_metrics=True):
     # output=None computes the same metrics without creating any files.
     if output is None:
         visualize = 0
@@ -148,7 +148,8 @@ def diagnose(records, predict, output=None, visualize=12, point=False):
             else:
                 iou, dist = geometry(pred, gt)
             fixed = scores >= FIXED_CONF
-            counts.append({"image": record["relative_path"], "gt": len(gt), "pred": int(fixed.sum())})
+            if count_metrics:
+                counts.append({"image": record["relative_path"], "gt": len(gt), "pred": int(fixed.sum())})
             for ci, key in enumerate(keys):
                 pi = np.flatnonzero(labels == ci) if ci < 3 else np.arange(len(pred))
                 gi = np.flatnonzero(gt_labels == ci) if ci < 3 else np.arange(len(gt))
@@ -181,16 +182,19 @@ def diagnose(records, predict, output=None, visualize=12, point=False):
                          if any(rows[k]["gt"] for k in CLASS_NAMES) else None
                          for metric in ("precision", "recall", "f1", "ap")}
         results[name] = rows
-    error = np.array([r["pred"]-r["gt"] for r in counts], dtype=float)
     report = {"images": len(records), "minimum_ap_conf": MIN_CONF, "fixed_conf": FIXED_CONF,
               "matching": results,
               "prediction_type": "point" if point else "box",
               "box_sizes": {k: {t: dimensions(v) for t, v in group.items() if not point or t == "gt"} for k, group in sizes.items()},
               "nearest_same_class_gt_centre_px": {k: [float(x) for x in np.percentile(v,[10,50,90])] if v else None for k,v in nearest.items()},
-              "count_mae": float(np.abs(error).mean()), "count_bias": float(error.mean())}
+              }
+    if count_metrics:
+        error = np.array([r["pred"]-r["gt"] for r in counts], dtype=float)
+        report.update(count_mae=float(np.abs(error).mean()), count_bias=float(error.mean()))
     if output is not None:
         (output/"metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-        (output/"image_counts.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
+        if count_metrics:
+            (output/"image_counts.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
     for name, rows in results.items():
         print(name, "macro", rows["macro"], "class-agnostic", rows["class_agnostic"], flush=True)
     return report
