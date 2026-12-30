@@ -34,3 +34,16 @@ def test_edge_square_preserves_centre(box):
     assert all(out[i] >= 0 and out[i] + out[i+2] <= 256 for i in (0,1))
     assert [out[i] + out[i+2]/2 for i in (0,1)] == pytest.approx(
         [box[i] + box[i+2]/2 for i in (0,1)])
+
+
+def test_metrics_only_diagnostics(tmp_path, monkeypatch):
+    import numpy as np
+    from experiments.experiment_04_full_patches.diagnostics_core import diagnose
+    monkeypatch.chdir(tmp_path)
+    records = [{"path": "unused.png", "relative_path": "unused.png",
+                "annotations": [{"bbox": [10, 10, 4, 4], "category_id": 0}]}]
+    def predict(path):
+        return np.array([[10, 10, 14, 14]]), np.array([.9]), np.array([0])
+    result = diagnose(records, predict, output=None)
+    assert result["matching"]["centre_3px"]["HER2 (black)"]["tp"] == 1
+    assert not list(tmp_path.iterdir())

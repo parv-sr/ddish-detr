@@ -1,3 +1,9 @@
-# Experiment 08 — standardized bounding boxes
+# RT-DETRv2 standardized boxes — HBCH to SNG
 
-Reverse-site protocol, seed 42, unchanged RT-DETRv2-S, native box loss, no P2, heatmap, point loss, colour jitter or NMS. One pooled square side = median sqrt(area) of all included training signal boxes only; no validation/test tuning. All three classes share the size. Symmetric square shrink at edges keeps centres fixed. Source counts, class labels and membership unchanged; original COCO files never edited. Separate derived manifest and directories. Same predictions scored against standardized and original GT for train/valid/test, including shared centre AP and standard IoU AP50–95. Standardized IoU measures standardized geometry, not original physical extent. Primary comparison is original-GT centre AP. No inference-time resizing of predictions. The source audit uses clipped original boxes; centres refer to those. Train with same baseline flags and batch 32. Smoke first. Original test subject already seen in prior research; exploratory, not independent confirmation.
+Same reverse-site split and native baseline architecture, losses, seed and augmentations. Only GT box geometry changes: pooled median square-root area from training boxes; same centre and class, symmetric edge shrink.
+
+Run: `uv run --no-sync python -m experiments.experiment_08_standard_boxes.run`
+
+Use `--smoke-only` first if desired; `--resume` for interrupted training. Defaults match the previous RT-DETRv2 baseline (256px, batch 32, 4 workers, all six acceleration flags, 200 epochs, patience 30, lr 1e-4).
+
+Output: `runs/rtdetrv2_standardized_boxes_hbch_to_sng/`. One metrics.json contains train/valid/test, each with original and standardized GT metrics (same predictions). Exactly five seed-42 randomly sampled test overlays against original GT. No prediction dumps, per-split metrics or per-image count files. Checkpoints and training history retained for resume. Existing experiments unchanged.

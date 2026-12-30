@@ -1,5 +1,6 @@
 """Read-only signal diagnostics, shared by both detector repositories."""
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -116,12 +117,17 @@ def overlay(path, pred, scores, labels, gt, gt_labels, output, point=False):
     canvas.save(output)
 
 
-def diagnose(records, predict, output, visualize=12, point=False):
-    output = Path(output)
-    output.mkdir(parents=True, exist_ok=True)
-    gallery = output / "overlays"
-    if visualize:
-        gallery.mkdir(exist_ok=True)
+def diagnose(records, predict, output=None, visualize=12, point=False):
+    # output=None computes the same metrics without creating any files.
+    if output is None:
+        visualize = 0
+        gallery = None
+    else:
+        output = Path(output)
+        output.mkdir(parents=True, exist_ok=True)
+        gallery = output / "overlays"
+        if visualize:
+            gallery.mkdir(exist_ok=True)
     chosen = set(np.linspace(0, len(records)-1, min(visualize, len(records)), dtype=int)) if visualize else set()
     specs = [] if point else [(f"iou_{v:g}", v, False) for v in IOU_THRESHOLDS]
     specs += [(f"centre_{v:g}px", v, True) for v in DIST_THRESHOLDS]
@@ -130,7 +136,7 @@ def diagnose(records, predict, output, visualize=12, point=False):
     sizes = {key: {"gt": [], "pred": []} for key in CLASS_NAMES}
     nearest = {key: [] for key in CLASS_NAMES}
     counts = []
-    with (output / "predictions.jsonl").open("w", encoding="utf-8") as out:
+    with ((output / "predictions.jsonl").open("w", encoding="utf-8") if output is not None else nullcontext()) as out:
         for index, record in enumerate(records):
             pred, scores, labels = arrays(*predict(record["path"]), point=point)
             gt = np.asarray([a["bbox"] for a in record["annotations"]], dtype=float).reshape(-1, 4)
@@ -160,9 +166,10 @@ def diagnose(records, predict, output, visualize=12, point=False):
                     acc[0].append(scores[pi])
                     acc[1].append(flags)
                     acc[2] += len(gi)
-            out.write(json.dumps({"image": record["relative_path"], "gt_boxes_xyxy": gt.tolist(),
-                                  "gt_classes": gt_labels.tolist(), ("pred_points_xy" if point else "pred_boxes_xyxy"): pred.tolist(),
-                                  "scores": scores.tolist(), "classes": labels.tolist()})+"\n")
+            if out is not None:
+                out.write(json.dumps({"image": record["relative_path"], "gt_boxes_xyxy": gt.tolist(),
+                                      "gt_classes": gt_labels.tolist(), ("pred_points_xy" if point else "pred_boxes_xyxy"): pred.tolist(),
+                                      "scores": scores.tolist(), "classes": labels.tolist()})+"\n")
             if index in chosen:
                 overlay(record["path"], pred, scores, labels, gt, gt_labels, gallery / f"{index:04d}.png", point=point)
             if (index+1) % 30 == 0 or index+1 == len(records):
@@ -181,8 +188,9 @@ def diagnose(records, predict, output, visualize=12, point=False):
               "box_sizes": {k: {t: dimensions(v) for t, v in group.items() if not point or t == "gt"} for k, group in sizes.items()},
               "nearest_same_class_gt_centre_px": {k: [float(x) for x in np.percentile(v,[10,50,90])] if v else None for k,v in nearest.items()},
               "count_mae": float(np.abs(error).mean()), "count_bias": float(error.mean())}
-    (output/"metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (output/"image_counts.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
+    if output is not None:
+        (output/"metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        (output/"image_counts.json").write_text(json.dumps(counts, indent=2), encoding="utf-8")
     for name, rows in results.items():
         print(name, "macro", rows["macro"], "class-agnostic", rows["class_agnostic"], flush=True)
     return report
